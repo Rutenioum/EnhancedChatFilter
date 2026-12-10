@@ -31,6 +31,54 @@ Modern standalone chat, keyword, anti-spam, and loot filter for World of Warcraf
 
 ---
 
+## 核心指南：次级关键词与正则 / Lesser Keywords & Regex
+
+> 匹配前插件会自动移除聊天中的颜色代码、团队标记、常见标点、空格和全角数字/字母（例如 `①②③`、`ＡＢＣ` 会自动规范化为 `123`、`ABC`），因此普通词和次级词只需直接输入干净词干，无需手写空格或干扰符号。
+
+### 1. 次级关键词（Lesser Keywords）—— 精准拦广告，不误杀正常聊天
+
+很多词（如 `老板`、`包团`、`躺`、`消费`、`效率`、`纯手工`）在正常玩家组队时也可能偶尔出现；直接加进普通黑名单很容易误杀，但刷屏广告往往会在**同一句话里同时堆砌好几个**。
+
+- **怎么工作**：勾选「次级」添加后，单条消息只命中 1~2 个次级词会**放行**；只有同一条消息里命中的次级词数量**达到设定阈值**（默认 `3`，可在关键词页底部 `次级阈值 [-] 3 [+]` 调为 `2–5`）时，才会拦截。
+- **使用示例**（假设阈值设为 `3`，次级词包含 `老板`、`包团`、`消费`、`躺`、`纯手工`）：
+  - 正常发言：`10人团缺个老板一起打` → 仅命中 `老板`（1/3）→ **放行**
+  - 广告发言：`全通包团来老板消费可躺纯手工` → 命中 5 个次级词（5/3）→ **拦截**
+- **实用建议**：
+  - 明显的纯广告专属词（如工作室名、固定外链）直接放**普通黑名单**，命中即拦。
+  - 避免把单个高频常用字（如 `来`、`打`、`团`）设为次级词，容易叠加误伤。
+  - 配合关键词页底部的 **「规则测试」** 框粘贴一段聊天文本，可实时看到“命中 X/3 个次级词”或“会被拦截”，调阈值非常直观。
+
+### 2. 正则 / Lua 模式匹配（Regex / Lua Patterns）—— 对付插字、变形与联系方式
+
+勾选「正则」后，可使用魔兽世界内置的 **Lua 模式匹配** 拦截带固定结构或中间插字绕过的刷屏消息。
+
+> ⚠️ **注意两点**：
+> 1. WoW 使用的是 **Lua 模式**而非标准 PCRE 正则，**转义符是 `%`（不是 `\`）**，不支持 `|` 或 `(abc)+`。
+> 2. Lua 模式按字节匹配，**`[...]` 字符集内只放英文或数字**（如 `[VvWw]`、`[0-9]`），**不要把汉字放进 `[...]` 里**，否则会误匹配其他汉字。
+
+**最常用的 6 个符号：**
+
+| 符号 | 含义 | 示例 |
+| --- | --- | --- |
+| `%d` / `%d+` | 单个数字 / 连续多位数字 | `%d%d%d%d%d+`（5 位及以上连续数字） |
+| `%a` / `%a+` | 单个英文字母 / 连续英文字母 | `[VvWw]%a*%d%d%d%d`（V/W 开头的联系方式） |
+| `.+` / `.-` | 中间夹杂 1 个及以上任意字符 / 最短匹配 | `代.+练`（拦截“代你升级练”“代打练”） |
+| `^` / `$` | 消息开头 / 消息结尾 | `^出售`（仅拦截以“出售”开头的消息） |
+| `[...]` | 括号内任意单个 ASCII 字符 | `[Gg金]` ❌（别放汉字）→ `[Gg]` ✅ |
+| `%%` `%.` `%-` | 匹配 `%`、`.`、`-` 字符本身 | `100%%`（匹配 `100%`） |
+
+**可直接抄作业的实用例子：**
+- `代.+练`：拦截把“代练”拆开中间塞字的广告。
+- `[VvWw][Xx]?%d%d%d%d%d+`：拦截留 `V123456`、`vx88888`、`W12345` 等联系方式的刷屏。
+- `包.+毕业`：拦截“包全身毕业”“包你本周毕业”等带中间修饰词的广告。
+- **提示**：勾选「正则」批量录入时请**每行写一条**（按换行分隔），且插件会自动校验语法，写错不会破坏聊天过滤；也可以先在 **「规则测试」** 框里验证无误再放心使用。
+
+### Quick Guide (English)
+- **Lesser Keywords**: Words that appear occasionally in normal chat (e.g. `boost`, `carry`, `gold`, `fast`, `cheap`) can be added with **Lesser** checked. A message is only blocked once it matches at least the **Threshold** (default `3`, configurable `2–5`) of lesser keywords—stopping stacked spam without false positives.
+- **Regex (Lua Patterns)**: Check **Regex** to match flexible patterns using WoW's built-in Lua pattern syntax (`%d+` digits, `%a+` letters, `.+` any chars, `^`/`$` start/end, `%` to escape). Keep character sets `[...]` ASCII-only, put one regex per line when batch-adding, and use the built-in **Rule Test** box to preview matches live before relying on a rule.
+
+---
+
 ## 版本规范 / Versioning
 
 自 `1.0.0` 起采用标准语义化版本（SemVer：`MAJOR.MINOR.PATCH`）：
