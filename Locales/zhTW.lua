@@ -25,10 +25,10 @@ L["TabLoot"] = "拾取過濾"
 L["TabLog"] = "攔截日誌"
 L["SessionBlockedBadge"] = "本次已攔截：%d 條"
 L["SidebarSlashHint"] = "指令：/ecf 開關視窗\n/ecf log 查看攔截日誌"
-L["BlizLauncherDesc"] = "EnhancedChatFilter 已升級為獨立可拖曳設定視窗，方便邊看聊天邊調整規則。點擊下方按鈕或輸入 /ecf 即可隨時開啟。"
-L["OpenStandaloneSettings"] = "開啟 EnhancedChatFilter 設定"
-L["UIInitFailed"] = "EnhancedChatFilter 設定介面初始化失敗，聊天過濾繼續運作："
-L["NoSettingsEntry"] = "無法開啟設定介面，請嘗試輸入 /ecf 或手動進入 選項 → 插件 → EnhancedChatFilter"
+L["BlizLauncherDesc"] = "EnhancedChatFilter Forever 使用獨立可拖曳設定視窗，方便邊看聊天邊調整規則。點擊下方按鈕或輸入 /ecf 即可隨時開啟。"
+L["OpenStandaloneSettings"] = "開啟 EnhancedChatFilter Forever"
+L["UIInitFailed"] = "EnhancedChatFilter Forever 設定介面初始化失敗，聊天過濾繼續運作："
+L["NoSettingsEntry"] = "無法開啟設定介面，請嘗試輸入 /ecf 或手動進入 選項 → 插件 → EnhancedChatFilter Forever"
 
 -- General
 L["General"] = "一般"
@@ -85,10 +85,10 @@ L["QuestReportFilterTooltip"] = "過濾各類任務組隊喊話提醒。"
 
 L["MinimapButton"] = "顯示小地圖按鈕"
 L["SubMinimapButton"] = "在小地圖旁顯示快捷圖示；隱藏後可隨時用 /ecf 或在此重新開啟"
-L["MinimapButtonTooltip"] = "在小地圖旁顯示 EnhancedChatFilter 圖示，左鍵開啟／關閉設定。隱藏後可在此頁面或透過 /ecf 重新開啟"
+L["MinimapButtonTooltip"] = "在小地圖旁顯示 EnhancedChatFilter Forever 圖示，左鍵開啟／關閉設定。隱藏後可在此頁面或透過 /ecf 重新開啟"
 L["MinimapButtonClickHint"] = "左鍵：開啟／關閉設定（或輸入 /ecf）"
 L["MinimapLibMissing"] = "小地圖按鈕所需的函式庫缺失，已略過按鈕，聊天過濾不受影響"
-L["MinimapInitFailed"] = "EnhancedChatFilter 小地圖按鈕初始化失敗，聊天過濾繼續運作："
+L["MinimapInitFailed"] = "EnhancedChatFilter Forever 小地圖按鈕初始化失敗，聊天過濾繼續運作："
 
 -- Keywords
 L["BlackwordFilter"] = "關鍵詞過濾"

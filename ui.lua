@@ -1500,7 +1500,7 @@ local function EnsureMainFrame()
 	if ui.frame then return ui.frame end
 	if not _G.CreateFrame then return nil end
 
-	local frame = _G.CreateFrame("Frame", "EnhancedChatFilterFrame", _G.UIParent)
+	local frame = _G.CreateFrame("Frame", "EnhancedChatFilterForeverFrame", _G.UIParent)
 	frame:SetSize(760, 540)
 	frame:SetPoint("CENTER", 0, 20)
 	if frame.SetFrameStrata then frame:SetFrameStrata("DIALOG") end
@@ -1513,9 +1513,9 @@ local function EnsureMainFrame()
 	if _G.UISpecialFrames then
 		local exists = false
 		for _, name in ipairs(_G.UISpecialFrames) do
-			if name == "EnhancedChatFilterFrame" then exists = true break end
+			if name == "EnhancedChatFilterForeverFrame" then exists = true break end
 		end
-		if not exists then tinsert(_G.UISpecialFrames, "EnhancedChatFilterFrame") end
+		if not exists then tinsert(_G.UISpecialFrames, "EnhancedChatFilterForeverFrame") end
 	end
 
 	-- Top Header Bar (draggable)
@@ -1541,10 +1541,10 @@ local function EnsureMainFrame()
 	icon:SetTexture(ICON_PATH)
 	if icon.SetTexCoord then icon:SetTexCoord(0.08, 0.92, 0.08, 0.92) end
 
-	local titleFS = CreateLabel(header, addonName, "GameFontNormalLarge", COLORS.accent)
+	local titleFS = CreateLabel(header, C:GetDisplayName(), "GameFontNormalLarge", COLORS.accent)
 	titleFS:SetPoint("LEFT", icon, "RIGHT", 10, 0)
 
-	local verFS = CreateLabel(header, "v" .. C:GetVersion(), "GameFontHighlightSmall", COLORS.muted)
+	local verFS = CreateLabel(header, C:FormatVersion(), "GameFontHighlightSmall", COLORS.muted)
 	verFS:SetPoint("LEFT", titleFS, "RIGHT", 8, -1)
 
 	local closeBtn = CreateButton(header, "×", 28, 28, "ghost", function() frame:Hide() end)

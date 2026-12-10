@@ -117,7 +117,12 @@ local function setup(modern, saved, noLibs, failRegistration, withUI)
   GetCurrencyLink = function(id) if id == 7 or id == 999 then return '|cffffffff|Hcurrency:'..id..'|h[Currency]|h|r' end end,
   GetCurrencyInfo = function() return {iconFileID = 133784} end,
  }
- env.C_AddOns = {GetAddOnMetadata = function() return '2026.12.10.1' end}
+ env.C_AddOns = {
+  GetAddOnMetadata = function(_, field)
+   if field == 'Title' then return 'EnhancedChatFilter Forever' end
+   if field == 'Version' then return '1.0.0' end
+  end,
+ }
  env.C_CVar = {GetCVar = function() return '1' end, SetCVar = function(_, v) env.toast = v end}
  env.SetCVar = env.C_CVar.SetCVar
  env.GetAchievementLink = function(id) return '|Hachievement:'..id..'|h[Achievement]|h' end
@@ -166,13 +171,13 @@ local function setup(modern, saved, noLibs, failRegistration, withUI)
  }
  env.ecfDB = saved
  local ns = {}
- local files = {'init.lua','Locales/zhCN.lua','config.lua'}
+ local files = {'init.lua','Locales/enUS.lua','Locales/zhCN.lua','Locales/zhTW.lua','config.lua'}
  if withUI ~= false then files[#files+1] = 'ui.lua' end
  files[#files+1] = 'minimap.lua'
  files[#files+1] = 'filters.lua'
  for _,file in ipairs(files) do
   local f = assert(io.open(file,'rb')); local src=f:read('*a'); f:close()
-  local chunk = assert(loadstring((src:gsub('^\239\187\191','')), '@'..file)); setfenv(chunk,env); chunk('EnhancedChatFilter',ns)
+  local chunk = assert(loadstring((src:gsub('^\239\187\191','')), '@'..file)); setfenv(chunk,env); chunk('EnhancedChatFilterForever',ns)
  end
  local function fire(e,...) local f=assert(events[e],e); f.cb(f,e,...) end
  fire('PLAYER_LOGIN')
@@ -268,7 +273,7 @@ end)
 test('minimap button registers once', function()
  local c, _, env = setup()
  assert(env.dbicon.registerCount == 1)
- assert(env.dbicon.registered.EnhancedChatFilter.db == c.db.minimap)
+ assert(env.dbicon.registered.EnhancedChatFilterForever.db == c.db.minimap)
  c:SetupMinimapButton()
  c:SetupMinimapButton()
  assert(env.dbicon.registerCount == 1)
@@ -276,7 +281,7 @@ end)
 test('left click toggles standalone UI', function()
  local _, _, env = setup()
  env.broker.OnClick(env.broker, 'LeftButton')
- assert(env.UISpecialFrames[1] == 'EnhancedChatFilterFrame')
+ assert(env.UISpecialFrames[1] == 'EnhancedChatFilterForeverFrame')
 end)
 test('non-left click does not open settings', function()
  local _, _, env = setup()
@@ -286,20 +291,20 @@ end)
 test('settings fallback uses blizzard options when UI unavailable', function()
  local c, _, env = setup(false, nil, false, false, false)
  c:OpenSettings()
- assert(env.openedCategory == 'EnhancedChatFilter')
+ assert(env.openedCategory == 'EnhancedChatFilter Forever')
 end)
 test('minimap toggle hides and shows button', function()
  local c, _, env = setup()
  assert(c:GetSetting('minimapButton') == true)
  c:SetSetting('minimapButton', false)
- assert(c.db.minimap.hide == true and env.dbicon.shown.EnhancedChatFilter == false)
+ assert(c.db.minimap.hide == true and env.dbicon.shown.EnhancedChatFilterForever == false)
  c:SetSetting('minimapButton', true)
- assert(c.db.minimap.hide == false and env.dbicon.shown.EnhancedChatFilter == true)
+ assert(c.db.minimap.hide == false and env.dbicon.shown.EnhancedChatFilterForever == true)
 end)
 test('hidden state is honoured on login', function()
  local c, _, env = setup(false, {minimap = {hide = true, minimapPos = 90}})
  assert(c.db.minimap.hide == true)
- assert(env.dbicon.registered.EnhancedChatFilter.db.hide == true)
+ assert(env.dbicon.registered.EnhancedChatFilterForever.db.hide == true)
  assert(c:GetSetting('minimapButton') == false)
 end)
 test('missing libraries skip button but keep filtering', function()
@@ -321,7 +326,7 @@ test('slash command /ecf registered and routes tabs', function()
  assert(env.SLASH_ENHANCEDCHATFILTER1 == '/ecf')
  assert(type(env.SlashCmdList.ENHANCEDCHATFILTER) == 'function')
  env.SlashCmdList.ENHANCEDCHATFILTER('log')
- assert(env.UISpecialFrames[1] == 'EnhancedChatFilterFrame')
+ assert(env.UISpecialFrames[1] == 'EnhancedChatFilterForeverFrame')
  env.SlashCmdList.ENHANCEDCHATFILTER('kw')
  env.SlashCmdList.ENHANCEDCHATFILTER('loot')
  env.SlashCmdList.ENHANCEDCHATFILTER('hide')
@@ -415,22 +420,41 @@ test('UI live refresh hook throttles cleanly when open', function()
  timers[1]()
  c:HideUI()
 end)
-test('all locale keys exist in both zhCN and zhTW', function()
+test('display name and SemVer version formatting', function()
+ local c = setup()
+ assert(c:GetDisplayName() == 'EnhancedChatFilter Forever')
+ assert(c:GetVersion() == '1.0.0')
+ assert(c:FormatVersion() == 'v1.0.0')
+end)
+test('enUS acts as default fallback locale on English clients', function()
+ local env = setmetatable({GetLocale = function() return 'enUS' end}, {__index = _G})
+ local ns = {{}, {}, {}}
+ for _, path in ipairs({'Locales/enUS.lua', 'Locales/zhCN.lua', 'Locales/zhTW.lua'}) do
+  local f = assert(io.open(path, 'rb')); local src = f:read('*a'); f:close()
+  local chunk = assert(loadstring((src:gsub('^\239\187\191', '')), '@' .. path))
+  setfenv(chunk, env)
+  chunk('EnhancedChatFilterForever', ns)
+ end
+ assert(ns[2]['TabGeneral'] == 'General' and ns[2]['TabKeywords'] == 'Keywords')
+end)
+test('all locale keys exist in enUS, zhCN, and zhTW', function()
  local function loadLocale(path, loc)
   local env = setmetatable({GetLocale = function() return loc end}, {__index = _G})
   local ns = {{}, {}, {}}
   local f = assert(io.open(path, 'rb')); local src = f:read('*a'); f:close()
   local chunk = assert(loadstring((src:gsub('^\239\187\191', '')), '@' .. path))
   setfenv(chunk, env)
-  chunk('EnhancedChatFilter', ns)
+  chunk('EnhancedChatFilterForever', ns)
   return ns[2]
  end
+ local enUS = loadLocale('Locales/enUS.lua', 'enUS')
  local zhCN = loadLocale('Locales/zhCN.lua', 'zhCN')
  local zhTW = loadLocale('Locales/zhTW.lua', 'zhTW')
  local missing = {}
  for _, file in ipairs({'config.lua', 'ui.lua', 'minimap.lua', 'filters.lua'}) do
   local f = assert(io.open(file, 'rb')); local src = f:read('*a'); f:close()
   for key in src:gmatch('L%["([^"]+)"%]') do
+   if not enUS[key] then missing[#missing+1] = 'enUS:' .. key end
    if not zhCN[key] then missing[#missing+1] = 'zhCN:' .. key end
    if not zhTW[key] then missing[#missing+1] = 'zhTW:' .. key end
   end

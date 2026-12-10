@@ -4,6 +4,14 @@ o 改动
 # 优化
 * 修复
 
+----------- 1.0.0 [2026-12-10] ------------
+
+o 插件正式更名为 EnhancedChatFilter Forever，独立目录与 TOC 更名为 EnhancedChatFilterForever.toc，面向 CurseForge 独立发布。
+o 版本号体系切换为标准语义化版本（SemVer），首个正式版定为 1.0.0。
++ 新增英文默认本地化（Locales/enUS.lua），完整支持 enUS / zhCN / zhTW 三语客户端。
++ TOC 补全 IconTexture、Category、三语 Notes 及 X-License 等 CurseForge / 现代客户端元数据。
+o 主设置框体更名为 EnhancedChatFilterForeverFrame，界面标题、暴雪设置分类与小地图提示统一读取插件显示名。
+
 ----------- 2026.12.10.1 [2026.12.10] ------------
 
 * 修复 config.lua 获取物品链接时 `GetItemInfo and GetItemInfo(id)` 截断多返回值导致链接恒为 nil、无法添加物品屏蔽的问题（同步与异步回调路径均已修复）。

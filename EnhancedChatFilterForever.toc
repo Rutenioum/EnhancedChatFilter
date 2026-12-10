@@ -1,0 +1,26 @@
+## Interface: 16001
+## AllowLoadGameType: camelot
+## Title: EnhancedChatFilter Forever
+## Notes: Modern standalone chat, keyword, anti-spam, and loot filter for WoW Forever.
+## Notes-zhCN: 适用于魔兽世界无限服的现代化聊天、关键词、防刷屏与拾取过滤插件，内置独立设置界面。
+## Notes-zhTW: 適用於魔獸世界無限服的現代化聊天、關鍵詞、防洗頻與拾取過濾插件，內建獨立設定介面。
+## Author: Rutenioum
+## Version: 1.0.0
+## IconTexture: Interface\AddOns\EnhancedChatFilterForever\Media\ECFIcon
+## Category-enUS: Chat
+## Category-zhCN: 聊天
+## Category-zhTW: 聊天
+## X-License: Public Domain
+## SavedVariables: ecfDB
+
+Libs\LibStub\LibStub.lua
+Libs\CallbackHandler-1.0\CallbackHandler-1.0.lua
+Libs\LibDataBroker-1.1\LibDataBroker-1.1.lua
+Libs\LibDBIcon-1.0\LibDBIcon-1.0.lua
+
+init.lua
+Locales\locales.xml
+config.lua
+ui.lua
+minimap.lua
+filters.lua

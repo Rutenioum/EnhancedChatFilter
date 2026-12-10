@@ -22,7 +22,7 @@ function C:SetupMinimapButton()
 		end,
 		OnTooltipShow = function(tooltip)
 			if not tooltip then return end
-			tooltip:AddLine(addonName, 1, 1, 1)
+			tooltip:AddLine(C:GetDisplayName(), 1, 1, 1)
 			tooltip:AddLine(L["MinimapButtonClickHint"], 0.8, 0.8, 0.8)
 		end,
 	})

@@ -160,6 +160,21 @@ B:AddInitScript(function()
 end)
 
 --------------- Config & Stats API ---------------
+local DEFAULT_DISPLAY_NAME = "EnhancedChatFilter Forever"
+
+function C:GetDisplayName()
+	local title
+	if C_AddOns and C_AddOns.GetAddOnMetadata then
+		title = C_AddOns.GetAddOnMetadata(addonName, "Title")
+	elseif _G.GetAddOnMetadata then
+		title = _G.GetAddOnMetadata(addonName, "Title")
+	end
+	if type(title) == "string" and title ~= "" then
+		return title
+	end
+	return DEFAULT_DISPLAY_NAME
+end
+
 function C:GetVersion()
 	if C_AddOns and C_AddOns.GetAddOnMetadata then
 		return C_AddOns.GetAddOnMetadata(addonName, "Version") or ""
@@ -168,6 +183,13 @@ function C:GetVersion()
 		return _G.GetAddOnMetadata(addonName, "Version") or ""
 	end
 	return ""
+end
+
+function C:FormatVersion()
+	local ver = C:GetVersion()
+	if ver == "" then return "" end
+	if ver:match("^[vV]") then return ver end
+	return "v" .. ver
 end
 
 function C:GetSetting(key)
@@ -681,14 +703,16 @@ end
 
 local function RegisterBlizzardLauncher()
 	if not _G.CreateFrame then return end
+	local displayName = C:GetDisplayName()
+	local verText = C:FormatVersion()
 	local panel = _G.CreateFrame("Frame")
-	panel.name = addonName
+	panel.name = displayName
 
 	if panel.CreateFontString then
 		local title = panel:CreateFontString(nil, "ARTWORK", "GameFontNormalLarge")
 		if title and title.SetPoint then
 			title:SetPoint("TOPLEFT", 16, -16)
-			title:SetText(addonName .. " " .. C:GetVersion())
+			title:SetText(verText ~= "" and (displayName .. " " .. verText) or displayName)
 		end
 		local desc = panel:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
 		if desc and desc.SetPoint then
@@ -701,7 +725,7 @@ local function RegisterBlizzardLauncher()
 
 	local openBtn = _G.CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
 	if openBtn and openBtn.SetPoint then
-		openBtn:SetSize(200, 32)
+		openBtn:SetSize(260, 32)
 		openBtn:SetPoint("TOPLEFT", 16, -96)
 		if openBtn.SetText then openBtn:SetText(L["OpenStandaloneSettings"]) end
 		if openBtn.SetScript then
@@ -716,10 +740,10 @@ local function RegisterBlizzardLauncher()
 
 	C.settingsFrame = panel
 	if _G.Settings and _G.Settings.RegisterCanvasLayoutCategory and _G.Settings.RegisterAddOnCategory then
-		local category = _G.Settings.RegisterCanvasLayoutCategory(panel, addonName)
+		local category = _G.Settings.RegisterCanvasLayoutCategory(panel, displayName)
 		if category then
 			_G.Settings.RegisterAddOnCategory(category)
-			C.settingsCategoryID = category.GetID and category:GetID() or addonName
+			C.settingsCategoryID = category.GetID and category:GetID() or displayName
 		end
 	elseif _G.InterfaceOptions_AddCategory then
 		_G.InterfaceOptions_AddCategory(panel)

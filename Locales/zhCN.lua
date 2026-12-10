@@ -1,8 +1,8 @@
 local _, ecf = ...
 local _, L = unpack(ecf)
 
--- Default locale
-if GetLocale() ~= "zhCN" and next(L) then return end
+-- Simplified Chinese locale
+if GetLocale() ~= "zhCN" then return end
 
 -- Common
 L["Add"] = "添加"
@@ -25,10 +25,10 @@ L["TabLoot"] = "拾取过滤"
 L["TabLog"] = "拦截日志"
 L["SessionBlockedBadge"] = "本次已拦截：%d 条"
 L["SidebarSlashHint"] = "命令：/ecf 开关窗口\n/ecf log 查看拦截日志"
-L["BlizLauncherDesc"] = "EnhancedChatFilter 已升级为独立可拖动设置窗口，支持边看聊天边调整规则。点击下方按钮或输入 /ecf 即可随时打开。"
-L["OpenStandaloneSettings"] = "打开 EnhancedChatFilter 设置"
-L["UIInitFailed"] = "EnhancedChatFilter 设置界面初始化失败，聊天过滤继续运行："
-L["NoSettingsEntry"] = "无法打开设置界面，请尝试输入 /ecf 或手动进入 选项 → 插件 → EnhancedChatFilter"
+L["BlizLauncherDesc"] = "EnhancedChatFilter Forever 使用独立可拖动设置窗口，支持边看聊天边调整规则。点击下方按钮或输入 /ecf 即可随时打开。"
+L["OpenStandaloneSettings"] = "打开 EnhancedChatFilter Forever"
+L["UIInitFailed"] = "EnhancedChatFilter Forever 设置界面初始化失败，聊天过滤继续运行："
+L["NoSettingsEntry"] = "无法打开设置界面，请尝试输入 /ecf 或手动进入 选项 → 插件 → EnhancedChatFilter Forever"
 
 -- General
 L["General"] = "常规"
@@ -85,10 +85,10 @@ L["QuestReportFilterTooltip"] = "过滤各类任务组队喊话提醒"
 
 L["MinimapButton"] = "显示小地图按钮"
 L["SubMinimapButton"] = "在小地图旁显示快捷图标；隐藏后可随时用 /ecf 或在此重新开启"
-L["MinimapButtonTooltip"] = "在小地图旁显示 EnhancedChatFilter 图标，左键打开/关闭设置。隐藏后可在此页面或通过 /ecf 重新开启"
+L["MinimapButtonTooltip"] = "在小地图旁显示 EnhancedChatFilter Forever 图标，左键打开/关闭设置。隐藏后可在此页面或通过 /ecf 重新开启"
 L["MinimapButtonClickHint"] = "左键：打开/关闭设置（或输入 /ecf）"
 L["MinimapLibMissing"] = "小地图按钮所需的库缺失，已跳过按钮，聊天过滤不受影响"
-L["MinimapInitFailed"] = "EnhancedChatFilter 小地图按钮初始化失败，聊天过滤继续运行："
+L["MinimapInitFailed"] = "EnhancedChatFilter Forever 小地图按钮初始化失败，聊天过滤继续运行："
 
 -- Keywords
 L["BlackwordFilter"] = "关键词过滤"
