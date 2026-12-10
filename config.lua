@@ -72,11 +72,17 @@ end
 -- ItemInfoRequested: [id] = value.
 -- value = 0: newly added, can be invalid;
 --         1: default config in DB, change to link.
+local function GetItemLinkByID(id)
+	if not GetItemInfo then return nil end
+	local _, link = GetItemInfo(id)
+	return link
+end
+
 local ItemInfoRequested = {}
 B:AddEventScript("GET_ITEM_INFO_RECEIVED", function(self, _, id)
 	local v = ItemInfoRequested[id]
 	if not v then return end
-	local _, link = GetItemInfo and GetItemInfo(id)
+	local link = GetItemLinkByID(id)
 	if v == 0 then -- while adding
 		if link then -- if valid
 			C.db.lootItemFilterList[id] = link
@@ -412,7 +418,7 @@ function C:AddLootFilter(input, defaultType)
 	end
 	if lootType == "ITEMS" then
 		ItemInfoRequested[id] = 0
-		local _, link = GetItemInfo and GetItemInfo(id)
+		local link = GetItemLinkByID(id)
 		if link then
 			ItemInfoRequested[id] = nil
 			C.db.lootItemFilterList[id] = link

@@ -102,8 +102,12 @@ local function setup(modern, saved, noLibs, failRegistration, withUI)
  env.IsGuildMember = function(g) return g == 'Player-guild' end
  env.IsGUIDInGroup = function(g) return g == 'Player-group' end
  env.C_Timer = {After = function(_, f) timers[#timers+1] = f end}
+ env.itemCache = {[12345] = '|cff0070dd|Hitem:12345|h[Sword]|h|r'}
  env.C_Item = {
-  GetItemInfo = function(id) if id == 12345 then return 'Sword', '|cff0070dd|Hitem:12345|h[Sword]|h|r' end end,
+  GetItemInfo = function(id)
+   local link = env.itemCache[id]
+   if link then return 'Item' .. tostring(id), link end
+  end,
   GetItemQualityByID = function() end,
   GetItemIconByID = function() return 135328 end,
  }
@@ -113,7 +117,7 @@ local function setup(modern, saved, noLibs, failRegistration, withUI)
   GetCurrencyLink = function(id) if id == 7 or id == 999 then return '|cffffffff|Hcurrency:'..id..'|h[Currency]|h|r' end end,
   GetCurrencyInfo = function() return {iconFileID = 133784} end,
  }
- env.C_AddOns = {GetAddOnMetadata = function() return '2026.12.10' end}
+ env.C_AddOns = {GetAddOnMetadata = function() return '2026.12.10.1' end}
  env.C_CVar = {GetCVar = function() return '1' end, SetCVar = function(_, v) env.toast = v end}
  env.SetCVar = env.C_CVar.SetCVar
  env.GetAchievementLink = function(id) return '|Hachievement:'..id..'|h[Achievement]|h' end
@@ -369,7 +373,23 @@ test('loot input parses IDs and hyperlinks across types', function()
  local badT = c:ParseLootInput('not-an-id', 'ITEMS')
  assert(badT == nil)
  local ok, status = c:AddLootFilter('|cff0070dd|Hitem:12345|h[Sword]|h|r', 'CURRENCY')
- assert(ok and status == 'added' and c.db.lootItemFilterList[12345])
+ assert(ok and status == 'added' and c.db.lootItemFilterList[12345] == '|cff0070dd|Hitem:12345|h[Sword]|h|r')
+end)
+test('loot item add handles immediate cached and async received paths', function()
+ local c, _, env, _, _, fire = setup()
+ local ok1, st1, info1 = c:AddLootFilter('12345', 'ITEMS')
+ assert(ok1 and st1 == 'added' and info1 == env.itemCache[12345] and c.db.lootItemFilterList[12345] == env.itemCache[12345])
+
+ local ok2, st2 = c:AddLootFilter('54321', 'ITEMS')
+ assert(ok2 and st2 == 'pending' and c.db.lootItemFilterList[54321] == nil)
+ env.itemCache[54321] = '|cffa335ee|Hitem:54321|h[AsyncBlade]|h|r'
+ fire('GET_ITEM_INFO_RECEIVED', 54321, true)
+ assert(c.db.lootItemFilterList[54321] == env.itemCache[54321])
+
+ local ok3, st3 = c:AddLootFilter('99999', 'ITEMS')
+ assert(ok3 and st3 == 'pending')
+ fire('GET_ITEM_INFO_RECEIVED', 99999, false)
+ assert(c.db.lootItemFilterList[99999] == nil)
 end)
 test('blocked history metadata, category filtering, and false-positive keyword removal', function()
  local c, chat = setup()
