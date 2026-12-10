@@ -1,0 +1,1732 @@
+-- ECF Standalone Modern Settings UI
+local addonName, ecf = ...
+local B, L, C = unpack(ecf)
+
+local _G = _G
+local floor, format, ipairs, max, min, pairs, pcall, select, tconcat, tinsert, tostring, type =
+	math.floor, format, ipairs, math.max, math.min, pairs, pcall, select, table.concat, table.insert, tostring, type
+
+local ICON_PATH = "Interface\\AddOns\\" .. addonName .. "\\Media\\ECFIcon"
+local CHECK_TEX = "Interface\\Buttons\\UI-CheckBox-Check"
+local FALLBACK_ICON = 134400 -- Interface\Icons\INV_Misc_QuestionMark
+
+local COLORS = {
+	windowBg    = {0.07, 0.08, 0.10, 0.96},
+	sidebarBg   = {0.05, 0.06, 0.08, 0.98},
+	headerBg    = {0.09, 0.10, 0.13, 1.00},
+	cardBg      = {0.11, 0.12, 0.15, 0.95},
+	rowBg       = {0.09, 0.10, 0.13, 0.72},
+	rowAltBg    = {0.11, 0.12, 0.16, 0.72},
+	rowHoverBg  = {0.17, 0.19, 0.24, 0.90},
+	inputBg     = {0.05, 0.06, 0.08, 1.00},
+	border      = {0.22, 0.25, 0.30, 0.92},
+	borderDim   = {0.16, 0.18, 0.22, 0.85},
+	accent      = {0.88, 0.72, 0.32, 1.00},
+	accentBg    = {0.88, 0.72, 0.32, 0.16},
+	btnBg       = {0.15, 0.17, 0.21, 1.00},
+	btnHoverBg  = {0.21, 0.24, 0.30, 1.00},
+	primaryBg   = {0.58, 0.45, 0.16, 0.92},
+	primaryHov  = {0.72, 0.56, 0.20, 0.98},
+	danger      = {0.88, 0.30, 0.30, 1.00},
+	dangerBg    = {0.42, 0.13, 0.14, 0.90},
+	dangerHov   = {0.58, 0.18, 0.19, 0.96},
+	success     = {0.32, 0.82, 0.48, 1.00},
+	cyan        = {0.34, 0.78, 0.94, 1.00},
+	text        = {0.94, 0.95, 0.97, 1.00},
+	muted       = {0.62, 0.66, 0.72, 1.00},
+	dim         = {0.44, 0.48, 0.54, 1.00},
+}
+
+local function SetColorTex(tex, rgba)
+	if not tex then return end
+	if tex.SetColorTexture then
+		tex:SetColorTexture(rgba[1], rgba[2], rgba[3], rgba[4] or 1)
+	elseif tex.SetTexture then
+		tex:SetTexture(rgba[1], rgba[2], rgba[3], rgba[4] or 1)
+	end
+end
+
+local function SetFlatBackdrop(frame, bg, border)
+	local b = frame._ecfBg or {}
+	frame._ecfBg = b
+	if not b.fill then
+		b.fill = frame:CreateTexture(nil, "BACKGROUND")
+		b.fill:SetAllPoints()
+	end
+	SetColorTex(b.fill, bg or COLORS.cardBg)
+
+	if not b.edges then
+		b.edges = {}
+		local edges = {
+			{"TOPLEFT", "TOPRIGHT", 0, 1},
+			{"BOTTOMLEFT", "BOTTOMRIGHT", 0, 1},
+			{"TOPLEFT", "BOTTOMLEFT", 1, 0},
+			{"TOPRIGHT", "BOTTOMRIGHT", 1, 0},
+		}
+		for i, def in ipairs(edges) do
+			local e = frame:CreateTexture(nil, "BORDER")
+			e:SetPoint(def[1], frame, def[1], 0, 0)
+			e:SetPoint(def[2], frame, def[2], 0, 0)
+			if def[3] > 0 then e:SetWidth(def[3]) end
+			if def[4] > 0 then e:SetHeight(def[4]) end
+			b.edges[i] = e
+		end
+	end
+	local col = border or COLORS.border
+	for _, e in ipairs(b.edges) do
+		SetColorTex(e, col)
+	end
+	return b
+end
+
+local function SetBorderColor(frame, rgba)
+	local b = frame._ecfBg
+	if not b or not b.edges then return end
+	for _, e in ipairs(b.edges) do SetColorTex(e, rgba) end
+end
+
+local function SetFillColor(frame, rgba)
+	local b = frame._ecfBg
+	if b and b.fill then SetColorTex(b.fill, rgba) end
+end
+
+local function CreateLabel(parent, text, font, color)
+	local fs = parent:CreateFontString(nil, "OVERLAY", font or "GameFontHighlight")
+	if text then fs:SetText(text) end
+	if color then fs:SetTextColor(color[1], color[2], color[3], color[4] or 1) end
+	if fs.SetJustifyH then fs:SetJustifyH("LEFT") end
+	return fs
+end
+
+local function CreateButton(parent, text, width, height, variant, onClick)
+	local btn = _G.CreateFrame("Button", nil, parent)
+	btn:SetSize(width or 80, height or 26)
+	btn._variant = variant or "default"
+	btn._disabled = false
+
+	local bg = COLORS.btnBg
+	local hoverBg = COLORS.btnHoverBg
+	local border = COLORS.border
+	local textColor = COLORS.text
+
+	if variant == "primary" then
+		bg = COLORS.primaryBg
+		hoverBg = COLORS.primaryHov
+		border = COLORS.accent
+	elseif variant == "danger" then
+		bg = COLORS.dangerBg
+		hoverBg = COLORS.dangerHov
+		border = COLORS.danger
+	elseif variant == "ghost" then
+		bg = {0, 0, 0, 0}
+		hoverBg = COLORS.rowHoverBg
+		border = {0, 0, 0, 0}
+	end
+
+	SetFlatBackdrop(btn, bg, border)
+	local label = btn:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+	label:SetPoint("CENTER", 0, 0)
+	label:SetText(text or "")
+	label:SetTextColor(textColor[1], textColor[2], textColor[3], 1)
+	btn.label = label
+
+	function btn:SetLabel(t)
+		self.label:SetText(t or "")
+	end
+
+	function btn:SetDisabledState(disabled)
+		self._disabled = not not disabled
+		if self._disabled then
+			SetFillColor(self, COLORS.inputBg)
+			SetBorderColor(self, COLORS.borderDim)
+			self.label:SetTextColor(COLORS.dim[1], COLORS.dim[2], COLORS.dim[3], 1)
+		else
+			SetFillColor(self, bg)
+			SetBorderColor(self, border)
+			self.label:SetTextColor(textColor[1], textColor[2], textColor[3], 1)
+		end
+	end
+
+	btn:SetScript("OnEnter", function(self)
+		if self._disabled then return end
+		SetFillColor(self, hoverBg)
+	end)
+	btn:SetScript("OnLeave", function(self)
+		if self._disabled then return end
+		SetFillColor(self, bg)
+	end)
+	btn:SetScript("OnClick", function(self)
+		if self._disabled then return end
+		if onClick then onClick(self) end
+	end)
+	return btn
+end
+
+local function CreatePill(parent, text, width, height, onClick)
+	local btn = _G.CreateFrame("Button", nil, parent)
+	btn:SetSize(width or 72, height or 24)
+	btn._active = false
+	SetFlatBackdrop(btn, COLORS.inputBg, COLORS.borderDim)
+
+	local label = btn:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+	label:SetPoint("CENTER", 0, 0)
+	label:SetText(text or "")
+	label:SetTextColor(COLORS.muted[1], COLORS.muted[2], COLORS.muted[3], 1)
+	btn.label = label
+
+	function btn:SetActive(active)
+		self._active = not not active
+		if self._active then
+			SetFillColor(self, COLORS.accentBg)
+			SetBorderColor(self, COLORS.accent)
+			self.label:SetTextColor(COLORS.accent[1], COLORS.accent[2], COLORS.accent[3], 1)
+		else
+			SetFillColor(self, COLORS.inputBg)
+			SetBorderColor(self, COLORS.borderDim)
+			self.label:SetTextColor(COLORS.muted[1], COLORS.muted[2], COLORS.muted[3], 1)
+		end
+	end
+
+	function btn:SetLabel(t)
+		self.label:SetText(t or "")
+	end
+
+	btn:SetScript("OnEnter", function(self)
+		if not self._active then SetFillColor(self, COLORS.btnBg) end
+	end)
+	btn:SetScript("OnLeave", function(self)
+		if not self._active then SetFillColor(self, COLORS.inputBg) end
+	end)
+	btn:SetScript("OnClick", function(self)
+		if onClick then onClick(self) end
+	end)
+	return btn
+end
+
+local function CreateInputBox(parent, width, height, placeholder)
+	local box = _G.CreateFrame("EditBox", nil, parent)
+	box:SetSize(width or 200, height or 26)
+	box:SetAutoFocus(false)
+	box:SetFontObject("ChatFontNormal")
+	if box.SetTextInsets then box:SetTextInsets(8, 8, 0, 0) end
+	box:SetTextColor(COLORS.text[1], COLORS.text[2], COLORS.text[3], 1)
+	SetFlatBackdrop(box, COLORS.inputBg, COLORS.border)
+
+	local ph = box:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+	ph:SetPoint("LEFT", 8, 0)
+	ph:SetPoint("RIGHT", -8, 0)
+	ph:SetJustifyH("LEFT")
+	ph:SetText(placeholder or "")
+	ph:SetTextColor(COLORS.dim[1], COLORS.dim[2], COLORS.dim[3], 1)
+	box.placeholder = ph
+
+	local function UpdatePlaceholder(self)
+		local txt = self:GetText() or ""
+		if txt == "" and not self:HasFocus() then
+			self.placeholder:Show()
+		else
+			self.placeholder:Hide()
+		end
+	end
+	box.UpdatePlaceholder = UpdatePlaceholder
+
+	box:SetScript("OnEditFocusGained", function(self)
+		SetBorderColor(self, COLORS.accent)
+		self.placeholder:Hide()
+	end)
+	box:SetScript("OnEditFocusLost", function(self)
+		SetBorderColor(self, COLORS.border)
+		UpdatePlaceholder(self)
+	end)
+	box:SetScript("OnEscapePressed", function(self)
+		self:ClearFocus()
+	end)
+	box:SetScript("OnTextChanged", function(self, userInput)
+		UpdatePlaceholder(self)
+		if self._onChanged then self._onChanged(self, self:GetText() or "", userInput) end
+	end)
+	return box
+end
+
+local function CreateCompactCheckbox(parent, text, tooltip, onToggle)
+	local btn = _G.CreateFrame("Button", nil, parent)
+	btn:SetHeight(24)
+	btn._checked = false
+
+	local box = _G.CreateFrame("Frame", nil, btn)
+	box:SetSize(16, 16)
+	box:SetPoint("LEFT", 0, 0)
+	SetFlatBackdrop(box, COLORS.inputBg, COLORS.border)
+
+	local check = box:CreateTexture(nil, "OVERLAY")
+	check:SetSize(18, 18)
+	check:SetPoint("CENTER", 1, 0)
+	check:SetTexture(CHECK_TEX)
+	check:SetVertexColor(COLORS.accent[1], COLORS.accent[2], COLORS.accent[3], 1)
+	check:Hide()
+
+	local label = CreateLabel(btn, text, "GameFontHighlightSmall", COLORS.text)
+	label:SetPoint("LEFT", box, "RIGHT", 6, 0)
+
+	btn.box = box
+	btn.check = check
+	btn.label = label
+
+	function btn:SetChecked(val)
+		self._checked = not not val
+		if self._checked then
+			self.check:Show()
+			SetBorderColor(self.box, COLORS.accent)
+			SetFillColor(self.box, COLORS.accentBg)
+		else
+			self.check:Hide()
+			SetBorderColor(self.box, COLORS.border)
+			SetFillColor(self.box, COLORS.inputBg)
+		end
+	end
+
+	function btn:GetChecked()
+		return self._checked
+	end
+
+	btn:SetScript("OnClick", function(self)
+		self:SetChecked(not self._checked)
+		if onToggle then onToggle(self._checked) end
+	end)
+	btn:SetScript("OnEnter", function(self)
+		if tooltip and _G.GameTooltip then
+			_G.GameTooltip:SetOwner(self, "ANCHOR_TOP")
+			_G.GameTooltip:SetText(text, COLORS.accent[1], COLORS.accent[2], COLORS.accent[3])
+			_G.GameTooltip:AddLine(tooltip, 0.9, 0.9, 0.9, true)
+			_G.GameTooltip:Show()
+		end
+	end)
+	btn:SetScript("OnLeave", function()
+		if _G.GameTooltip then _G.GameTooltip:Hide() end
+	end)
+	return btn
+end
+
+local function CreateOptionRow(parent, title, subtitle, tooltip, opts, onToggle)
+	opts = opts or {}
+	local row = _G.CreateFrame("Button", nil, parent)
+	row:SetHeight(opts.height or 40)
+	row._checked = false
+	row._disabled = false
+	SetFlatBackdrop(row, {0, 0, 0, 0}, {0, 0, 0, 0})
+
+	local indent = opts.indent or 0
+	local box = _G.CreateFrame("Frame", nil, row)
+	box:SetSize(18, 18)
+	box:SetPoint("TOPLEFT", 8 + indent, -10)
+	SetFlatBackdrop(box, COLORS.inputBg, COLORS.border)
+
+	local check = box:CreateTexture(nil, "OVERLAY")
+	check:SetSize(20, 20)
+	check:SetPoint("CENTER", 1, 0)
+	check:SetTexture(CHECK_TEX)
+	check:SetVertexColor(COLORS.accent[1], COLORS.accent[2], COLORS.accent[3], 1)
+	check:Hide()
+
+	local titleText = title
+	if opts.dangerTag then
+		titleText = title .. "  |cffff6655[" .. opts.dangerTag .. "]|r"
+	end
+	local titleFS = CreateLabel(row, titleText, "GameFontHighlight", COLORS.text)
+	titleFS:SetPoint("TOPLEFT", box, "TOPRIGHT", 10, 2)
+	titleFS:SetPoint("RIGHT", -10, 0)
+
+	local subFS = CreateLabel(row, subtitle or "", "GameFontHighlightSmall", COLORS.muted)
+	subFS:SetPoint("TOPLEFT", titleFS, "BOTTOMLEFT", 0, -2)
+	subFS:SetPoint("RIGHT", -10, 0)
+
+	row.box = box
+	row.check = check
+	row.titleFS = titleFS
+	row.subFS = subFS
+
+	local function RefreshVisual(self)
+		if self._disabled then
+			SetBorderColor(self.box, COLORS.borderDim)
+			SetFillColor(self.box, COLORS.inputBg)
+			self.check:SetAlpha(0.35)
+			self.titleFS:SetTextColor(COLORS.dim[1], COLORS.dim[2], COLORS.dim[3], 1)
+			self.subFS:SetTextColor(COLORS.dim[1], COLORS.dim[2], COLORS.dim[3], 1)
+		else
+			self.check:SetAlpha(1)
+			self.titleFS:SetTextColor(COLORS.text[1], COLORS.text[2], COLORS.text[3], 1)
+			self.subFS:SetTextColor(COLORS.muted[1], COLORS.muted[2], COLORS.muted[3], 1)
+			if self._checked then
+				SetBorderColor(self.box, COLORS.accent)
+				SetFillColor(self.box, COLORS.accentBg)
+			else
+				SetBorderColor(self.box, COLORS.border)
+				SetFillColor(self.box, COLORS.inputBg)
+			end
+		end
+		if self._checked then self.check:Show() else self.check:Hide() end
+	end
+
+	function row:SetChecked(val)
+		self._checked = not not val
+		RefreshVisual(self)
+	end
+
+	function row:SetDisabled(disabled)
+		self._disabled = not not disabled
+		RefreshVisual(self)
+	end
+
+	row:SetScript("OnEnter", function(self)
+		if not self._disabled then
+			SetFillColor(self, COLORS.rowHoverBg)
+		end
+		if tooltip and _G.GameTooltip then
+			_G.GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+			_G.GameTooltip:SetText(title, COLORS.accent[1], COLORS.accent[2], COLORS.accent[3])
+			_G.GameTooltip:AddLine(tooltip, 0.92, 0.92, 0.92, true)
+			_G.GameTooltip:Show()
+		end
+	end)
+	row:SetScript("OnLeave", function(self)
+		SetFillColor(self, {0, 0, 0, 0})
+		if _G.GameTooltip then _G.GameTooltip:Hide() end
+	end)
+	row:SetScript("OnClick", function(self)
+		if self._disabled then return end
+		self:SetChecked(not self._checked)
+		if onToggle then onToggle(self._checked) end
+	end)
+	return row
+end
+
+local function CreateSlimScrollBar(parent, onValueChanged)
+	local bar = _G.CreateFrame("Slider", nil, parent)
+	bar:SetWidth(8)
+	bar:SetOrientation("VERTICAL")
+	bar:SetMinMaxValues(0, 0)
+	bar:SetValueStep(1)
+	if bar.SetObeyStepOnDrag then bar:SetObeyStepOnDrag(true) end
+	bar:SetValue(0)
+	SetFlatBackdrop(bar, {0.05, 0.06, 0.08, 0.85}, COLORS.borderDim)
+
+	local thumb = bar:CreateTexture(nil, "OVERLAY")
+	thumb:SetSize(6, 36)
+	SetColorTex(thumb, {0.42, 0.46, 0.54, 0.95})
+	bar:SetThumbTexture(thumb)
+	bar.thumb = thumb
+
+	bar:SetScript("OnValueChanged", function(self, value)
+		if onValueChanged then onValueChanged(floor(value + 0.5)) end
+	end)
+	return bar
+end
+
+local function CreateVirtualList(parent, width, height, rowHeight, emptyText, createRowFn, renderRowFn)
+	local container = _G.CreateFrame("Frame", nil, parent)
+	container:SetSize(width, height)
+	SetFlatBackdrop(container, COLORS.inputBg, COLORS.border)
+	container:EnableMouseWheel(true)
+
+	local visibleCount = max(1, floor((height - 6) / rowHeight))
+	local list = {
+		frame = container,
+		rows = {},
+		data = {},
+		offset = 0,
+		visibleCount = visibleCount,
+	}
+
+	local emptyLabel = CreateLabel(container, emptyText or "", "GameFontHighlightSmall", COLORS.dim)
+	emptyLabel:SetPoint("CENTER", 0, 0)
+	emptyLabel:SetJustifyH("CENTER")
+	list.emptyLabel = emptyLabel
+
+	local scrollBar = CreateSlimScrollBar(container, function(val)
+		if val ~= list.offset then
+			list.offset = val
+			list:Refresh()
+		end
+	end)
+	scrollBar:SetPoint("TOPRIGHT", -3, -3)
+	scrollBar:SetPoint("BOTTOMRIGHT", -3, 3)
+	list.scrollBar = scrollBar
+
+	for i = 1, visibleCount do
+		local row = _G.CreateFrame("Frame", nil, container)
+		row:SetPoint("TOPLEFT", 3, -3 - (i - 1) * rowHeight)
+		row:SetPoint("TOPRIGHT", -14, -3 - (i - 1) * rowHeight)
+		row:SetHeight(rowHeight - 1)
+		SetFlatBackdrop(row, (i % 2 == 0) and COLORS.rowAltBg or COLORS.rowBg, {0, 0, 0, 0})
+		row._baseBg = (i % 2 == 0) and COLORS.rowAltBg or COLORS.rowBg
+		if createRowFn then createRowFn(row) end
+		row:Hide()
+		list.rows[i] = row
+	end
+
+	function list:Refresh()
+		local total = #self.data
+		local maxOffset = max(0, total - self.visibleCount)
+		if self.offset > maxOffset then self.offset = maxOffset end
+		if self.offset < 0 then self.offset = 0 end
+
+		self.scrollBar:SetMinMaxValues(0, maxOffset)
+		self.scrollBar:SetValue(self.offset)
+		if maxOffset > 0 then
+			self.scrollBar:Show()
+		else
+			self.scrollBar:Hide()
+		end
+
+		if total == 0 then
+			self.emptyLabel:Show()
+		else
+			self.emptyLabel:Hide()
+		end
+
+		for i = 1, self.visibleCount do
+			local idx = self.offset + i
+			local row = self.rows[i]
+			local item = self.data[idx]
+			if item then
+				row._item = item
+				row:Show()
+				if renderRowFn then renderRowFn(row, item, idx) end
+			else
+				row._item = nil
+				row:Hide()
+			end
+		end
+	end
+
+	function list:SetData(items, keepOffset)
+		self.data = items or {}
+		if not keepOffset then self.offset = 0 end
+		self:Refresh()
+	end
+
+	function list:SetEmptyText(t)
+		self.emptyLabel:SetText(t or "")
+	end
+
+	container:SetScript("OnMouseWheel", function(_, delta)
+		local total = #list.data
+		local maxOffset = max(0, total - list.visibleCount)
+		if maxOffset <= 0 then return end
+		local step = delta > 0 and -2 or 2
+		local nextVal = max(0, min(maxOffset, list.offset + step))
+		if nextVal ~= list.offset then
+			list.offset = nextVal
+			list:Refresh()
+		end
+	end)
+
+	return list
+end
+
+--------------- Main UI Construction ---------------
+local ui = {
+	frame = nil,
+	activeTab = "general",
+	kwFilter = "all",
+	kwSearch = "",
+	lootType = "ITEMS",
+	lootFilter = "all",
+	logFilter = "all",
+	logSearch = "",
+	linkHookInstalled = false,
+	historyRefreshPending = false,
+}
+
+local function CreateConfirmModal(parent)
+	local overlay = _G.CreateFrame("Frame", nil, parent)
+	overlay:SetAllPoints()
+	overlay:SetFrameLevel((parent:GetFrameLevel() or 1) + 20)
+	overlay:EnableMouse(true)
+	SetFlatBackdrop(overlay, {0, 0, 0, 0.65}, {0, 0, 0, 0})
+	overlay:Hide()
+
+	local dialog = _G.CreateFrame("Frame", nil, overlay)
+	dialog:SetSize(360, 148)
+	dialog:SetPoint("CENTER", 0, 10)
+	SetFlatBackdrop(dialog, COLORS.windowBg, COLORS.accent)
+
+	local titleFS = CreateLabel(dialog, "", "GameFontNormalLarge", COLORS.accent)
+	titleFS:SetPoint("TOPLEFT", 18, -16)
+	titleFS:SetPoint("TOPRIGHT", -18, -16)
+
+	local msgFS = CreateLabel(dialog, "", "GameFontHighlight", COLORS.text)
+	msgFS:SetPoint("TOPLEFT", 18, -46)
+	msgFS:SetPoint("TOPRIGHT", -18, -46)
+	if msgFS.SetWordWrap then msgFS:SetWordWrap(true) end
+
+	local cancelBtn = CreateButton(dialog, L["Cancel"], 92, 28, "default", function()
+		overlay:Hide()
+	end)
+	cancelBtn:SetPoint("BOTTOMRIGHT", -16, 14)
+
+	local confirmBtn = CreateButton(dialog, L["Confirm"], 92, 28, "danger", function()
+		local cb = overlay._onConfirm
+		overlay:Hide()
+		if cb then cb() end
+	end)
+	confirmBtn:SetPoint("RIGHT", cancelBtn, "LEFT", -10, 0)
+
+	function overlay:ShowConfirm(title, message, onConfirm)
+		titleFS:SetText(title or L["ConfirmAction"])
+		msgFS:SetText(message or "")
+		self._onConfirm = onConfirm
+		self:Show()
+	end
+
+	return overlay
+end
+
+local function CreateImportExportModal(parent, onAfterImport)
+	local overlay = _G.CreateFrame("Frame", nil, parent)
+	overlay:SetAllPoints()
+	overlay:SetFrameLevel((parent:GetFrameLevel() or 1) + 18)
+	overlay:EnableMouse(true)
+	SetFlatBackdrop(overlay, {0, 0, 0, 0.65}, {0, 0, 0, 0})
+	overlay:Hide()
+
+	local dialog = _G.CreateFrame("Frame", nil, overlay)
+	dialog:SetSize(520, 310)
+	dialog:SetPoint("CENTER", 0, 0)
+	SetFlatBackdrop(dialog, COLORS.windowBg, COLORS.accent)
+
+	local titleFS = CreateLabel(dialog, L["StringIO"], "GameFontNormalLarge", COLORS.accent)
+	titleFS:SetPoint("TOPLEFT", 18, -14)
+
+	local closeBtn = CreateButton(dialog, "×", 26, 26, "ghost", function() overlay:Hide() end)
+	closeBtn:SetPoint("TOPRIGHT", -10, -10)
+
+	local hintFS = CreateLabel(dialog, L["ImportExportHint"], "GameFontHighlightSmall", COLORS.muted)
+	hintFS:SetPoint("TOPLEFT", 18, -40)
+	hintFS:SetPoint("TOPRIGHT", -18, -40)
+
+	local scrollHolder = _G.CreateFrame("Frame", nil, dialog)
+	scrollHolder:SetPoint("TOPLEFT", 18, -62)
+	scrollHolder:SetPoint("BOTTOMRIGHT", -18, 72)
+	SetFlatBackdrop(scrollHolder, COLORS.inputBg, COLORS.border)
+
+	local sf = _G.CreateFrame("ScrollFrame", nil, scrollHolder)
+	sf:SetPoint("TOPLEFT", 6, -6)
+	sf:SetPoint("BOTTOMRIGHT", -6, 6)
+	sf:EnableMouseWheel(true)
+	sf:SetScript("OnMouseWheel", function(self, delta)
+		local cur = self:GetVerticalScroll() or 0
+		local maxS = self.GetVerticalScrollRange and self:GetVerticalScrollRange() or 0
+		self:SetVerticalScroll(max(0, min(maxS, cur - delta * 24)))
+	end)
+
+	local editBox = _G.CreateFrame("EditBox", nil, sf)
+	editBox:SetWidth(468)
+	editBox:SetHeight(160)
+	editBox:SetMultiLine(true)
+	editBox:SetAutoFocus(false)
+	editBox:SetFontObject("ChatFontNormal")
+	editBox:SetTextColor(COLORS.text[1], COLORS.text[2], COLORS.text[3], 1)
+	editBox:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
+	sf:SetScrollChild(editBox)
+
+	scrollHolder:EnableMouse(true)
+	scrollHolder:SetScript("OnMouseDown", function() editBox:SetFocus() end)
+
+	local statusFS = CreateLabel(dialog, "", "GameFontHighlightSmall", COLORS.muted)
+	statusFS:SetPoint("BOTTOMLEFT", 18, 48)
+	statusFS:SetPoint("BOTTOMRIGHT", -18, 48)
+
+	local exportBtn = CreateButton(dialog, L["ExportAction"], 130, 28, "primary", function()
+		local str = C:ExportBlackWords()
+		editBox:SetText(str)
+		editBox:SetFocus()
+		if editBox.HighlightText then editBox:HighlightText() end
+		statusFS:SetTextColor(COLORS.success[1], COLORS.success[2], COLORS.success[3], 1)
+		statusFS:SetText(L["ExportReadyHint"])
+	end)
+	exportBtn:SetPoint("BOTTOMLEFT", 18, 14)
+
+	local importBtn = CreateButton(dialog, L["ImportAction"], 130, 28, "default", function()
+		local ok, added, failed, msg = C:ImportBlackWords(editBox:GetText() or "")
+		if ok then
+			statusFS:SetTextColor(COLORS.success[1], COLORS.success[2], COLORS.success[3], 1)
+			statusFS:SetText(format(L["ImportDetailResult"], added, failed))
+			if onAfterImport then onAfterImport() end
+		else
+			statusFS:SetTextColor(COLORS.danger[1], COLORS.danger[2], COLORS.danger[3], 1)
+			statusFS:SetText(msg or L["StringHashMismatch"])
+		end
+	end)
+	importBtn:SetPoint("LEFT", exportBtn, "RIGHT", 10, 0)
+
+	local doneBtn = CreateButton(dialog, L["Close"], 80, 28, "default", function()
+		overlay:Hide()
+	end)
+	doneBtn:SetPoint("BOTTOMRIGHT", -18, 14)
+
+	function overlay:OpenModal()
+		editBox:SetText("")
+		statusFS:SetText("")
+		self:Show()
+	end
+
+	return overlay
+end
+
+local function RefreshHeaderAndSidebar()
+	if not ui.frame then return end
+	local stats = C:GetGeneralStats()
+	if ui.headerBadge then
+		ui.headerBadge:SetText(format(L["SessionBlockedBadge"], stats.blockedCount))
+	end
+	if ui.navBadges then
+		if ui.navBadges.keywords then ui.navBadges.keywords:SetText(tostring(stats.keywordCount)) end
+		if ui.navBadges.log then ui.navBadges.log:SetText(tostring(stats.blockedCount)) end
+		if ui.navBadges.loot then
+			local _, lootCounts = C:GetLootEntries("all")
+			ui.navBadges.loot:SetText(tostring(lootCounts.all))
+		end
+	end
+end
+
+local function BuildGeneralPage(parent)
+	local page = _G.CreateFrame("Frame", nil, parent)
+	page:SetAllPoints()
+
+	local sf = _G.CreateFrame("ScrollFrame", nil, page)
+	sf:SetPoint("TOPLEFT", 0, 0)
+	sf:SetPoint("BOTTOMRIGHT", -12, 0)
+	sf:EnableMouseWheel(true)
+
+	local content = _G.CreateFrame("Frame", nil, sf)
+	content:SetWidth(548)
+	sf:SetScrollChild(content)
+
+	local scrollBar = CreateSlimScrollBar(page, function(val)
+		sf:SetVerticalScroll(val)
+	end)
+	scrollBar:SetPoint("TOPRIGHT", 0, 0)
+	scrollBar:SetPoint("BOTTOMRIGHT", 0, 0)
+
+	local y = 0
+	-- Summary bar
+	local summary = _G.CreateFrame("Frame", nil, content)
+	summary:SetPoint("TOPLEFT", 0, y)
+	summary:SetSize(548, 52)
+	SetFlatBackdrop(summary, COLORS.cardBg, COLORS.border)
+
+	local statFilters = CreateLabel(summary, "", "GameFontHighlight", COLORS.text)
+	statFilters:SetPoint("LEFT", 16, 0)
+
+	local statKeywords = CreateLabel(summary, "", "GameFontHighlight", COLORS.text)
+	statKeywords:SetPoint("LEFT", 164, 0)
+
+	local statBlocked = CreateLabel(summary, "", "GameFontHighlight", COLORS.cyan)
+	statBlocked:SetPoint("LEFT", 300, 0)
+
+	local jumpLogBtn = CreateButton(summary, L["ViewBlockedLog"], 110, 26, "primary", function()
+		ui:SelectTab("log")
+	end)
+	jumpLogBtn:SetPoint("RIGHT", -12, 0)
+
+	y = y - 62
+
+	local rows = {}
+	local function AddSectionCard(title, items)
+		local cardHeight = 32
+		for _, item in ipairs(items) do
+			cardHeight = cardHeight + (item.height or 40)
+		end
+		cardHeight = cardHeight + 8
+
+		local card = _G.CreateFrame("Frame", nil, content)
+		card:SetPoint("TOPLEFT", 0, y)
+		card:SetSize(548, cardHeight)
+		SetFlatBackdrop(card, COLORS.cardBg, COLORS.borderDim)
+
+		local header = CreateLabel(card, title, "GameFontNormal", COLORS.accent)
+		header:SetPoint("TOPLEFT", 14, -10)
+
+		local divider = card:CreateTexture(nil, "BORDER")
+		divider:SetPoint("TOPLEFT", 12, -28)
+		divider:SetPoint("TOPRIGHT", -12, -28)
+		divider:SetHeight(1)
+		SetColorTex(divider, COLORS.borderDim)
+
+		local rowY = -32
+		for _, item in ipairs(items) do
+			local row = CreateOptionRow(card, item.title, item.subtitle, item.tooltip, item, function(checked)
+				C:SetSetting(item.key, checked)
+				page:Refresh()
+			end)
+			row:SetPoint("TOPLEFT", 4, rowY)
+			row:SetPoint("TOPRIGHT", -4, rowY)
+			rows[item.key] = row
+			rowY = rowY - (item.height or 40)
+		end
+		y = y - cardHeight - 10
+	end
+
+	AddSectionCard(L["SectionChatClean"], {
+		{key = "enableDND", title = L["DND"], subtitle = L["SubDND"], tooltip = L["DNDfilterTooltip"]},
+		{key = "enableCFA", title = L["Achievement"], subtitle = L["SubAchievement"], tooltip = L["AchievementFilterTooltip"]},
+		{key = "enableMSF", title = L["MonsterSay"], subtitle = L["SubMonsterSay"], tooltip = L["MonsterSayFilterTooltip"]},
+		{key = "enableLanguage", title = L["BlockOtherLanguages"], subtitle = L["SubOtherLanguages"], tooltip = L["BlockOtherLanguagesTooltip"]},
+		{key = "enableAggressive", title = L["Aggressive"], subtitle = L["SubAggressive"], tooltip = L["AggressiveTooltip"], dangerTag = L["HighFalsePositiveTag"]},
+	})
+
+	AddSectionCard(L["RepeatOptions"], {
+		{key = "enableRepeat", title = L["RepeatFilter"], subtitle = L["SubRepeatFilter"], tooltip = L["RepeatFilterTooltips"]},
+		{key = "repeatFilterGroup", title = L["FilterGroup"], subtitle = L["SubRepeatGroup"], tooltip = L["FilterGroupTooltips"], indent = 22},
+	})
+
+	AddSectionCard(L["SectionSocialAddons"], {
+		{key = "enableInvite", title = L["BlockStrangersInvite"], subtitle = L["SubStrangersInvite"], tooltip = L["BlockStrangersInviteTooltip"]},
+		{key = "enableCommunity", title = L["BlockCommunityInvite"], subtitle = L["SubCommunityInvite"], tooltip = L["BlockCommunityInviteTooltip"]},
+		{key = "addonRAF", title = L["RaidAlert"], subtitle = L["SubRaidAlert"], tooltip = L["RaidAlertFilterTooltip"]},
+		{key = "addonQRF", title = L["QuestReport"], subtitle = L["SubQuestReport"], tooltip = L["QuestReportFilterTooltip"]},
+	})
+
+	AddSectionCard(L["SectionInterface"], {
+		{key = "minimapButton", title = L["MinimapButton"], subtitle = L["SubMinimapButton"], tooltip = L["MinimapButtonTooltip"]},
+	})
+
+	local totalHeight = -y
+	content:SetHeight(totalHeight)
+
+	local function UpdateScrollRange()
+		local viewH = sf:GetHeight()
+		if not viewH or viewH <= 0 then viewH = 462 end
+		local maxScroll = max(0, totalHeight - viewH)
+		scrollBar:SetMinMaxValues(0, maxScroll)
+		if maxScroll > 0 then scrollBar:Show() else scrollBar:Hide() end
+	end
+
+	sf:SetScript("OnMouseWheel", function(self, delta)
+		local viewH = self:GetHeight()
+		if not viewH or viewH <= 0 then viewH = 462 end
+		local maxScroll = max(0, totalHeight - viewH)
+		if maxScroll <= 0 then return end
+		local cur = self:GetVerticalScroll() or 0
+		local nextVal = max(0, min(maxScroll, cur - delta * 32))
+		self:SetVerticalScroll(nextVal)
+		scrollBar:SetValue(nextVal)
+	end)
+
+	function page:Refresh()
+		local stats = C:GetGeneralStats()
+		statFilters:SetText(format(L["SummaryEnabledFilters"], stats.enabledFilters, stats.totalFilters))
+		statKeywords:SetText(format(L["SummaryKeywords"], stats.keywordCount))
+		statBlocked:SetText(format(L["SummaryBlocked"], stats.blockedCount))
+		for key, row in pairs(rows) do
+			row:SetChecked(C:GetSetting(key))
+		end
+		if rows.repeatFilterGroup then
+			rows.repeatFilterGroup:SetDisabled(not C:GetSetting("enableRepeat"))
+		end
+		UpdateScrollRange()
+		RefreshHeaderAndSidebar()
+	end
+
+	return page
+end
+
+local function BuildKeywordsPage(parent)
+	local page = _G.CreateFrame("Frame", nil, parent)
+	page:SetAllPoints()
+
+	-- 1. Add Card
+	local addCard = _G.CreateFrame("Frame", nil, page)
+	addCard:SetPoint("TOPLEFT", 0, 0)
+	addCard:SetPoint("TOPRIGHT", 0, 0)
+	addCard:SetHeight(68)
+	SetFlatBackdrop(addCard, COLORS.cardBg, COLORS.borderDim)
+
+	local kwInput = CreateInputBox(addCard, 314, 28, L["KeywordInputPlaceholder"])
+	kwInput:SetPoint("TOPLEFT", 12, -10)
+
+	local regexCheck = CreateCompactCheckbox(addCard, L["Regex"], L["RegexTooltip"])
+	regexCheck:SetSize(64, 24)
+	regexCheck:SetPoint("LEFT", kwInput, "RIGHT", 10, 0)
+
+	local lesserCheck = CreateCompactCheckbox(addCard, L["LesserShort"], L["LesserBlackWordTooltip"])
+	lesserCheck:SetSize(64, 24)
+	lesserCheck:SetPoint("LEFT", regexCheck, "RIGHT", 6, 0)
+
+	local statusLabel = CreateLabel(addCard, L["KeywordAddDefaultHint"], "GameFontHighlightSmall", COLORS.muted)
+	statusLabel:SetPoint("BOTTOMLEFT", 12, 8)
+	statusLabel:SetPoint("BOTTOMRIGHT", -12, 8)
+
+	local function SetFeedback(text, color)
+		statusLabel:SetTextColor(color[1], color[2], color[3], 1)
+		statusLabel:SetText(text)
+	end
+
+	local function SubmitKeywords()
+		local raw = kwInput:GetText() or ""
+		local isRegex = regexCheck:GetChecked()
+		local isLesser = lesserCheck:GetChecked()
+		local added, failed = C:BatchAddBlackWords(raw, isRegex, isLesser)
+		if added > 0 then
+			kwInput:SetText("")
+			kwInput:UpdatePlaceholder()
+			regexCheck:SetChecked(false)
+			lesserCheck:SetChecked(false)
+			if #failed > 0 then
+				SetFeedback(format(L["KeywordAddPartial"], added, #failed, tconcat(failed, ", ")), COLORS.accent)
+			else
+				SetFeedback(format(L["BatchAddSuccess"], added), COLORS.success)
+			end
+			page:Refresh()
+		elseif #failed > 0 then
+			SetFeedback(format(L["KeywordAddRejected"], tconcat(failed, ", ")), COLORS.danger)
+		else
+			SetFeedback(L["KeywordEmptyHint"], COLORS.muted)
+		end
+	end
+
+	local addBtn = CreateButton(addCard, L["Add"], 70, 28, "primary", SubmitKeywords)
+	addBtn:SetPoint("TOPRIGHT", -12, -10)
+	kwInput:SetScript("OnEnterPressed", SubmitKeywords)
+
+	-- 2. Filter & Action Bar
+	local bar = _G.CreateFrame("Frame", nil, page)
+	bar:SetPoint("TOPLEFT", 0, -76)
+	bar:SetPoint("TOPRIGHT", 0, -76)
+	bar:SetHeight(28)
+
+	local pills = {}
+	local pillDefs = {
+		{key = "all", width = 64},
+		{key = "normal", width = 64},
+		{key = "lesser", width = 64},
+		{key = "regex", width = 64},
+	}
+	local pillX = 0
+	for _, def in ipairs(pillDefs) do
+		local p = CreatePill(bar, "", def.width, 26, function()
+			ui.kwFilter = def.key
+			page:Refresh()
+		end)
+		p:SetPoint("LEFT", pillX, 0)
+		pills[def.key] = p
+		pillX = pillX + def.width + 4
+	end
+
+	local clearBtn = CreateButton(bar, L["ClearUp"], 50, 26, "danger", function()
+		ui.confirmModal:ShowConfirm(
+			L["ClearUp"],
+			format(L["DoYouWantToClear"], L["BlackList"]),
+			function()
+				C:ClearBlackWords()
+				SetFeedback(L["KeywordsCleared"], COLORS.muted)
+				page:Refresh()
+			end
+		)
+	end)
+	clearBtn:SetPoint("RIGHT", 0, 0)
+
+	local ioBtn = CreateButton(bar, L["ImportExportBtn"], 74, 26, "default", function()
+		ui.ioModal:OpenModal()
+	end)
+	ioBtn:SetPoint("RIGHT", clearBtn, "LEFT", -6, 0)
+
+	local searchBox = CreateInputBox(bar, 134, 26, L["SearchKeywordsPlaceholder"])
+	searchBox:SetPoint("RIGHT", ioBtn, "LEFT", -6, 0)
+	searchBox._onChanged = function(_, text)
+		ui.kwSearch = text or ""
+		page:RefreshListOnly()
+	end
+	page.searchBox = searchBox
+
+	-- 3. Virtualized Keyword List
+	local list = CreateVirtualList(
+		page, 562, 214, 26, L["NoKeywordsYet"],
+		function(row)
+			row.wordFS = CreateLabel(row, "", "GameFontHighlight", COLORS.text)
+			row.wordFS:SetPoint("LEFT", 10, 0)
+			row.wordFS:SetWidth(290)
+			if row.wordFS.SetWordWrap then row.wordFS:SetWordWrap(false) end
+
+			row.tagFS = CreateLabel(row, "", "GameFontHighlightSmall", COLORS.accent)
+			row.tagFS:SetPoint("LEFT", 306, 0)
+			row.tagFS:SetWidth(120)
+
+			row.countFS = CreateLabel(row, "", "GameFontHighlightSmall", COLORS.dim)
+			row.countFS:SetPoint("RIGHT", -44, 0)
+			row.countFS:SetJustifyH("RIGHT")
+
+			row.delBtn = CreateButton(row, "×", 24, 20, "danger", function()
+				local item = row._item
+				if item and C:RemoveBlackWord(item.key) then
+					SetFeedback(format(L["KeywordRemoved"], item.key), COLORS.muted)
+					page:Refresh()
+				end
+			end)
+			row.delBtn:SetPoint("RIGHT", -6, 0)
+
+			row:EnableMouse(true)
+			row:SetScript("OnEnter", function(self) SetFillColor(self, COLORS.rowHoverBg) end)
+			row:SetScript("OnLeave", function(self) SetFillColor(self, self._baseBg) end)
+		end,
+		function(row, item)
+			row.wordFS:SetText(item.key)
+			local tags = {}
+			if item.lesser then tags[#tags + 1] = "|cffffb84d[" .. L["LesserShort"] .. "]|r" end
+			if item.regex then tags[#tags + 1] = "|cffb580ff[" .. L["Regex"] .. "]|r" end
+			row.tagFS:SetText(tconcat(tags, " "))
+			if item.count and item.count > 0 then
+				row.countFS:SetText(format(L["HitCount"], item.count))
+			else
+				row.countFS:SetText("")
+			end
+		end
+	)
+	list.frame:SetPoint("TOPLEFT", 0, -112)
+
+	-- 4. Footer: Options + Rule Tester
+	local footer = _G.CreateFrame("Frame", nil, page)
+	footer:SetPoint("TOPLEFT", 0, -334)
+	footer:SetPoint("BOTTOMRIGHT", 0, 0)
+	SetFlatBackdrop(footer, COLORS.cardBg, COLORS.borderDim)
+
+	local groupCheck = CreateCompactCheckbox(footer, L["FilterGroup"], L["FilterGroupTooltips"], function(val)
+		C:SetSetting("blackWordFilterGroup", val)
+	end)
+	groupCheck:SetSize(124, 24)
+	groupCheck:SetPoint("TOPLEFT", 12, -8)
+
+	local cleanupCheck = CreateCompactCheckbox(footer, L["AutoCleanupKeywords"], L["AutoCleanupKeywordsTooltip"], function(val)
+		C:SetSetting("autoCleanup", val)
+	end)
+	cleanupCheck:SetSize(134, 24)
+	cleanupCheck:SetPoint("LEFT", groupCheck, "RIGHT", 14, 0)
+
+	local threshLabel = CreateLabel(footer, L["LesserThresholdShort"], "GameFontHighlightSmall", COLORS.muted)
+	threshLabel:SetPoint("LEFT", cleanupCheck, "RIGHT", 16, 0)
+
+	local threshValFS = CreateLabel(footer, "3", "GameFontHighlight", COLORS.accent)
+	threshValFS:SetJustifyH("CENTER")
+	threshValFS:SetWidth(24)
+
+	local minusBtn = CreateButton(footer, "-", 22, 22, "default", function()
+		C:SetSetting("lesserBlackWordThreshold", (C:GetSetting("lesserBlackWordThreshold") or 3) - 1)
+		page:RefreshFooter()
+	end)
+	minusBtn:SetPoint("LEFT", threshLabel, "RIGHT", 6, 0)
+	threshValFS:SetPoint("LEFT", minusBtn, "RIGHT", 2, 0)
+
+	local plusBtn = CreateButton(footer, "+", 22, 22, "default", function()
+		C:SetSetting("lesserBlackWordThreshold", (C:GetSetting("lesserBlackWordThreshold") or 3) + 1)
+		page:RefreshFooter()
+	end)
+	plusBtn:SetPoint("LEFT", threshValFS, "RIGHT", 2, 0)
+
+	local div = footer:CreateTexture(nil, "BORDER")
+	div:SetPoint("TOPLEFT", 12, -38)
+	div:SetPoint("TOPRIGHT", -12, -38)
+	div:SetHeight(1)
+	SetColorTex(div, COLORS.borderDim)
+
+	local testTitle = CreateLabel(footer, L["RuleTesterLabel"], "GameFontNormal", COLORS.accent)
+	testTitle:SetPoint("TOPLEFT", 12, -49)
+
+	local testInput = CreateInputBox(footer, 460, 26, L["RuleTesterPlaceholder"])
+	testInput:SetPoint("LEFT", testTitle, "RIGHT", 8, 0)
+	testInput:SetPoint("RIGHT", footer, "RIGHT", -12, 0)
+
+	local testResult = CreateLabel(footer, L["RuleTesterIdle"], "GameFontHighlightSmall", COLORS.muted)
+	testResult:SetPoint("TOPLEFT", 12, -82)
+	testResult:SetPoint("BOTTOMRIGHT", -12, 8)
+	if testResult.SetWordWrap then testResult:SetWordWrap(true) end
+
+	local function UpdateTestResult()
+		local text = testInput:GetText() or ""
+		if text == "" then
+			testResult:SetTextColor(COLORS.muted[1], COLORS.muted[2], COLORS.muted[3], 1)
+			testResult:SetText(L["RuleTesterIdle"])
+			return
+		end
+		local res = C:TestMessage(text)
+		if res.blocked then
+			testResult:SetTextColor(COLORS.danger[1], COLORS.danger[2], COLORS.danger[3], 1)
+			testResult:SetText(format(L["RuleTesterBlocked"], res.reason or ""))
+		elseif res.matchedKeywords and #res.matchedKeywords > 0 then
+			testResult:SetTextColor(COLORS.accent[1], COLORS.accent[2], COLORS.accent[3], 1)
+			testResult:SetText(format(L["RuleTesterPartialLesser"], #res.matchedKeywords, res.threshold, tconcat(res.matchedKeywords, ", ")))
+		else
+			testResult:SetTextColor(COLORS.success[1], COLORS.success[2], COLORS.success[3], 1)
+			testResult:SetText(L["RuleTesterPassed"])
+		end
+	end
+	testInput._onChanged = UpdateTestResult
+
+	function page:RefreshFooter()
+		groupCheck:SetChecked(C:GetSetting("blackWordFilterGroup"))
+		cleanupCheck:SetChecked(C:GetSetting("autoCleanup"))
+		local thr = C:GetSetting("lesserBlackWordThreshold") or 3
+		threshValFS:SetText(tostring(thr))
+		minusBtn:SetDisabledState(thr <= 2)
+		plusBtn:SetDisabledState(thr >= 5)
+		UpdateTestResult()
+	end
+
+	function page:RefreshListOnly()
+		local entries, counts = C:GetBlackWordEntries(ui.kwFilter, ui.kwSearch)
+		pills.all:SetLabel(format("%s(%d)", L["FilterAll"], counts.all))
+		pills.normal:SetLabel(format("%s(%d)", L["FilterNormal"], counts.normal))
+		pills.lesser:SetLabel(format("%s(%d)", L["LesserShort"], counts.lesser))
+		pills.regex:SetLabel(format("%s(%d)", L["Regex"], counts.regex))
+		for k, p in pairs(pills) do p:SetActive(k == ui.kwFilter) end
+		clearBtn:SetDisabledState(counts.all == 0)
+		list:SetEmptyText(ui.kwSearch ~= "" and L["NoSearchMatches"] or L["NoKeywordsYet"])
+		list:SetData(entries, false)
+	end
+
+	function page:Refresh()
+		self:RefreshListOnly()
+		self:RefreshFooter()
+		RefreshHeaderAndSidebar()
+	end
+
+	function page:FocusSearch(filterKey, query)
+		if filterKey then ui.kwFilter = filterKey end
+		ui.kwSearch = query or ""
+		searchBox:SetText(ui.kwSearch)
+		searchBox:UpdatePlaceholder()
+		self:Refresh()
+	end
+
+	return page
+end
+
+local function BuildLootPage(parent)
+	local page = _G.CreateFrame("Frame", nil, parent)
+	page:SetAllPoints()
+
+	-- 1. Quality Filter Card
+	local qCard = _G.CreateFrame("Frame", nil, page)
+	qCard:SetPoint("TOPLEFT", 0, 0)
+	qCard:SetPoint("TOPRIGHT", 0, 0)
+	qCard:SetHeight(76)
+	SetFlatBackdrop(qCard, COLORS.cardBg, COLORS.borderDim)
+
+	local qTitle = CreateLabel(qCard, L["LootQualityFilter"], "GameFontNormal", COLORS.accent)
+	qTitle:SetPoint("TOPLEFT", 12, -10)
+
+	local qSub = CreateLabel(qCard, L["LootQualityFilterTooltips"], "GameFontHighlightSmall", COLORS.muted)
+	qSub:SetPoint("LEFT", qTitle, "RIGHT", 10, 0)
+
+	local qualityBtns = {}
+	local qOpts = C:GetQualityOptions()
+	local qW = 104
+	for i, opt in ipairs(qOpts) do
+		local btn = CreatePill(qCard, opt.label, qW, 28, function()
+			C:SetSetting("lootQualityMin", opt.value)
+			page:Refresh()
+		end)
+		btn:SetPoint("TOPLEFT", 12 + (i - 1) * (qW + 5), -36)
+		qualityBtns[opt.value] = btn
+	end
+
+	-- 2. Add / Drop Card
+	local addCard = _G.CreateFrame("Frame", nil, page)
+	addCard:SetPoint("TOPLEFT", 0, -84)
+	addCard:SetPoint("TOPRIGHT", 0, -84)
+	addCard:SetHeight(84)
+	addCard:EnableMouse(true)
+	SetFlatBackdrop(addCard, COLORS.cardBg, COLORS.border)
+
+	local itemTypeBtn = CreatePill(addCard, _G.ITEMS or L["LootTypeItem"], 54, 28, function()
+		ui.lootType = "ITEMS"
+		page:RefreshTypePills()
+	end)
+	itemTypeBtn:SetPoint("TOPLEFT", 12, -12)
+
+	local currTypeBtn = CreatePill(addCard, _G.CURRENCY or L["LootTypeCurrency"], 54, 28, function()
+		ui.lootType = "CURRENCY"
+		page:RefreshTypePills()
+	end)
+	currTypeBtn:SetPoint("LEFT", itemTypeBtn, "RIGHT", 4, 0)
+
+	local lootInput = CreateInputBox(addCard, 336, 28, L["LootInputPlaceholder"])
+	lootInput:SetPoint("LEFT", currTypeBtn, "RIGHT", 8, 0)
+	lootInput:SetPoint("RIGHT", addCard, "RIGHT", -90, 0)
+	ui.lootInput = lootInput
+
+	local lootStatus = CreateLabel(addCard, L["LootDropHint"], "GameFontHighlightSmall", COLORS.muted)
+	lootStatus:SetPoint("BOTTOMLEFT", 12, 10)
+	lootStatus:SetPoint("BOTTOMRIGHT", -12, 10)
+
+	local function SetLootFeedback(msg, color)
+		lootStatus:SetTextColor(color[1], color[2], color[3], 1)
+		lootStatus:SetText(msg)
+	end
+	page.SetLootFeedback = SetLootFeedback
+
+	local function SubmitLoot(rawInput, forcedType)
+		local ok, status, info = C:AddLootFilter(rawInput or lootInput:GetText() or "", forcedType or ui.lootType)
+		if ok then
+			lootInput:SetText("")
+			lootInput:UpdatePlaceholder()
+			if status == "pending" then
+				SetLootFeedback(info, COLORS.accent)
+			else
+				SetLootFeedback(format(L["LootAddSuccess"], tostring(info)), COLORS.success)
+			end
+			page:Refresh()
+		else
+			SetLootFeedback(info or L["BadID"], COLORS.danger)
+		end
+	end
+
+	local addBtn = CreateButton(addCard, L["Add"], 70, 28, "primary", function() SubmitLoot() end)
+	addBtn:SetPoint("TOPRIGHT", -12, -12)
+	lootInput:SetScript("OnEnterPressed", function() SubmitLoot() end)
+
+	local function HandleCursorDrop()
+		if not _G.GetCursorInfo then return end
+		local infoType, itemID = _G.GetCursorInfo()
+		if infoType == "item" and itemID then
+			if _G.ClearCursor then _G.ClearCursor() end
+			SubmitLoot(itemID, "ITEMS")
+		end
+	end
+	addCard:SetScript("OnReceiveDrag", HandleCursorDrop)
+	addCard:SetScript("OnMouseUp", HandleCursorDrop)
+	lootInput:SetScript("OnReceiveDrag", HandleCursorDrop)
+	addCard:SetScript("OnEnter", function(self)
+		if _G.GetCursorInfo and select(1, _G.GetCursorInfo()) == "item" then
+			SetBorderColor(self, COLORS.accent)
+		end
+	end)
+	addCard:SetScript("OnLeave", function(self)
+		SetBorderColor(self, COLORS.border)
+	end)
+
+	-- Safe Shift+Click hyperlink insertion when lootInput has focus
+	if not ui.linkHookInstalled and _G.hooksecurefunc and _G.ChatEdit_InsertLink then
+		ui.linkHookInstalled = true
+		_G.hooksecurefunc("ChatEdit_InsertLink", function(text)
+			if ui.frame and ui.frame:IsShown() and ui.lootInput and ui.lootInput:HasFocus() and type(text) == "string" then
+				ui.lootInput:SetText(text)
+				ui.lootInput:UpdatePlaceholder()
+			end
+		end)
+	end
+
+	-- 3. Filter & Clear Bar
+	local bar = _G.CreateFrame("Frame", nil, page)
+	bar:SetPoint("TOPLEFT", 0, -176)
+	bar:SetPoint("TOPRIGHT", 0, -176)
+	bar:SetHeight(28)
+
+	local lootPills = {}
+	local defs = {
+		{key = "all", width = 76},
+		{key = "ITEMS", width = 76},
+		{key = "CURRENCY", width = 76},
+	}
+	local px = 0
+	for _, d in ipairs(defs) do
+		local p = CreatePill(bar, "", d.width, 26, function()
+			ui.lootFilter = d.key
+			page:Refresh()
+		end)
+		p:SetPoint("LEFT", px, 0)
+		lootPills[d.key] = p
+		px = px + d.width + 6
+	end
+
+	local clearBtn = CreateButton(bar, L["ClearUp"], 68, 26, "danger", function()
+		ui.confirmModal:ShowConfirm(
+			L["ClearUp"],
+			format(L["DoYouWantToClear"], L["LootFilter"]),
+			function()
+				C:ClearLootFilters()
+				SetLootFeedback(L["LootCleared"], COLORS.muted)
+				page:Refresh()
+			end
+		)
+	end)
+	clearBtn:SetPoint("RIGHT", 0, 0)
+
+	-- 4. Virtualized Loot List
+	local list = CreateVirtualList(
+		page, 562, 250, 30, L["NoLootFilters"],
+		function(row)
+			row.iconTex = row:CreateTexture(nil, "ARTWORK")
+			row.iconTex:SetSize(22, 22)
+			row.iconTex:SetPoint("LEFT", 8, 0)
+			if row.iconTex.SetTexCoord then row.iconTex:SetTexCoord(0.08, 0.92, 0.08, 0.92) end
+
+			row.nameFS = CreateLabel(row, "", "GameFontHighlight", COLORS.text)
+			row.nameFS:SetPoint("LEFT", row.iconTex, "RIGHT", 8, 0)
+			row.nameFS:SetWidth(310)
+			if row.nameFS.SetWordWrap then row.nameFS:SetWordWrap(false) end
+
+			row.metaFS = CreateLabel(row, "", "GameFontHighlightSmall", COLORS.muted)
+			row.metaFS:SetPoint("RIGHT", -44, 0)
+			row.metaFS:SetJustifyH("RIGHT")
+
+			row.delBtn = CreateButton(row, "×", 24, 22, "danger", function()
+				local item = row._item
+				if item and C:RemoveLootFilter(item.lootType, item.id) then
+					SetLootFeedback(format(L["LootRemoved"], item.id), COLORS.muted)
+					page:Refresh()
+				end
+			end)
+			row.delBtn:SetPoint("RIGHT", -6, 0)
+
+			row:EnableMouse(true)
+			row:SetScript("OnEnter", function(self)
+				SetFillColor(self, COLORS.rowHoverBg)
+				if self._item and self._item.hyperlink and _G.GameTooltip then
+					_G.GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+					pcall(_G.GameTooltip.SetHyperlink, _G.GameTooltip, self._item.hyperlink)
+					_G.GameTooltip:Show()
+				end
+			end)
+			row:SetScript("OnLeave", function(self)
+				SetFillColor(self, self._baseBg)
+				if _G.GameTooltip then _G.GameTooltip:Hide() end
+			end)
+		end,
+		function(row, item)
+			row.iconTex:SetTexture(item.icon or FALLBACK_ICON)
+			row.nameFS:SetText(item.link)
+			local typeTag = item.lootType == "CURRENCY" and (_G.CURRENCY or L["LootTypeCurrency"]) or (_G.ITEMS or L["LootTypeItem"])
+			row.metaFS:SetText(format("%s · ID: %d", typeTag, item.id))
+		end
+	)
+	list.frame:SetPoint("TOPLEFT", 0, -212)
+
+	function page:RefreshTypePills()
+		itemTypeBtn:SetActive(ui.lootType == "ITEMS")
+		currTypeBtn:SetActive(ui.lootType == "CURRENCY")
+	end
+
+	function page:Refresh()
+		local curQ = C:GetSetting("lootQualityMin") or 0
+		for val, btn in pairs(qualityBtns) do
+			btn:SetActive(val == curQ)
+		end
+		self:RefreshTypePills()
+		local entries, counts = C:GetLootEntries(ui.lootFilter)
+		lootPills.all:SetLabel(format("%s(%d)", L["FilterAll"], counts.all))
+		lootPills.ITEMS:SetLabel(format("%s(%d)", _G.ITEMS or L["LootTypeItem"], counts.items))
+		lootPills.CURRENCY:SetLabel(format("%s(%d)", _G.CURRENCY or L["LootTypeCurrency"], counts.currency))
+		for k, p in pairs(lootPills) do p:SetActive(k == ui.lootFilter) end
+		clearBtn:SetDisabledState(counts.all == 0)
+		list:SetData(entries, false)
+		RefreshHeaderAndSidebar()
+	end
+
+	return page
+end
+
+local function BuildLogPage(parent)
+	local page = _G.CreateFrame("Frame", nil, parent)
+	page:SetAllPoints()
+
+	-- 1. Category Filter Bar
+	local bar1 = _G.CreateFrame("Frame", nil, page)
+	bar1:SetPoint("TOPLEFT", 0, 0)
+	bar1:SetPoint("TOPRIGHT", 0, 0)
+	bar1:SetHeight(28)
+
+	local pills = {}
+	local defs = {
+		{key = "all", label = L["FilterAll"], width = 84},
+		{key = "keyword", label = L["LogCatKeyword"], width = 92},
+		{key = "repeat", label = L["LogCatRepeat"], width = 82},
+		{key = "aggressive", label = L["LogCatAggressive"], width = 82},
+		{key = "other", label = L["LogCatOther"], width = 82},
+	}
+	local px = 0
+	for _, d in ipairs(defs) do
+		local p = CreatePill(bar1, d.label, d.width, 26, function()
+			ui.logFilter = d.key
+			page:Refresh(false)
+		end)
+		p:SetPoint("LEFT", px, 0)
+		pills[d.key] = p
+		px = px + d.width + 5
+	end
+
+	local clearBtn = CreateButton(bar1, L["ClearHistory"], 76, 26, "danger", function()
+		ui.confirmModal:ShowConfirm(
+			L["ClearHistory"],
+			L["ConfirmClearHistory"],
+			function()
+				C:ClearBlockedHistory()
+				page:Refresh(false)
+			end
+		)
+	end)
+	clearBtn:SetPoint("RIGHT", 0, 0)
+
+	-- 2. Search & Live Status Bar
+	local bar2 = _G.CreateFrame("Frame", nil, page)
+	bar2:SetPoint("TOPLEFT", 0, -36)
+	bar2:SetPoint("TOPRIGHT", 0, -36)
+	bar2:SetHeight(28)
+
+	local searchBox = CreateInputBox(bar2, 290, 26, L["SearchLogPlaceholder"])
+	searchBox:SetPoint("LEFT", 0, 0)
+	searchBox._onChanged = function(_, text)
+		ui.logSearch = text or ""
+		page:Refresh(false)
+	end
+
+	local statusFS = CreateLabel(bar2, "", "GameFontHighlightSmall", COLORS.muted)
+	statusFS:SetPoint("RIGHT", 0, 0)
+	statusFS:SetJustifyH("RIGHT")
+
+	local customNotice = nil
+
+	-- 3. Virtualized Log List (full 500 records)
+	local list = CreateVirtualList(
+		page, 562, 390, 48, L["NoBlockedMessages"],
+		function(row)
+			row.headerFS = CreateLabel(row, "", "GameFontHighlightSmall", COLORS.text)
+			row.headerFS:SetPoint("TOPLEFT", 10, -6)
+			row.headerFS:SetPoint("TOPRIGHT", -96, -6)
+			if row.headerFS.SetWordWrap then row.headerFS:SetWordWrap(false) end
+
+			row.msgFS = CreateLabel(row, "", "GameFontHighlightSmall", COLORS.muted)
+			row.msgFS:SetPoint("TOPLEFT", 10, -25)
+			row.msgFS:SetPoint("TOPRIGHT", -10, -25)
+			if row.msgFS.SetWordWrap then row.msgFS:SetWordWrap(false) end
+
+			row.actionBtn = CreateButton(row, "", 82, 20, "default", function()
+				local item = row._item
+				if not item then return end
+				local removable = C:GetEntryRemovableKeyword(item)
+				if removable then
+					C:RemoveBlackWord(removable)
+					customNotice = format(L["LogRemovedKeyword"], removable)
+					page:Refresh(true)
+				elseif item.matchedKeywords and item.matchedKeywords[1] then
+					ui:SelectTab("keywords")
+					if ui.pages.keywords and ui.pages.keywords.FocusSearch then
+						ui.pages.keywords:FocusSearch("lesser", item.matchedKeywords[1])
+					end
+				end
+			end)
+			row.actionBtn:SetPoint("TOPRIGHT", -6, -4)
+			row.actionBtn:Hide()
+
+			row:EnableMouse(true)
+			row:SetScript("OnEnter", function(self)
+				SetFillColor(self, COLORS.rowHoverBg)
+				local item = self._item
+				if item and _G.GameTooltip then
+					local _, fullClean = C:SanitizeAndTruncateMessage(item.msg, 100)
+					local classColor = item.class and _G.RAID_CLASS_COLORS and _G.RAID_CLASS_COLORS[item.class]
+					local color = classColor and classColor.colorStr or "ffffffff"
+					_G.GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+					_G.GameTooltip:SetText(format("|c%s%s|r  |cffaaaaaa(%s)|r", color, item.player or "", C:FormatTimeAgo(item.time)))
+					_G.GameTooltip:AddLine(item.reason or "[未知]", 1.0, 0.72, 0.25, true)
+					_G.GameTooltip:AddLine(fullClean, 0.94, 0.95, 0.97, true)
+					_G.GameTooltip:Show()
+				end
+			end)
+			row:SetScript("OnLeave", function(self)
+				SetFillColor(self, self._baseBg)
+				if _G.GameTooltip then _G.GameTooltip:Hide() end
+			end)
+		end,
+		function(row, item)
+			local timeStr = C:FormatTimeAgo(item.time)
+			local displayMsg = C:SanitizeAndTruncateMessage(item.msg, 100)
+			local classColor = item.class and _G.RAID_CLASS_COLORS and _G.RAID_CLASS_COLORS[item.class]
+			local color = classColor and classColor.colorStr or "ffffffff"
+			local cat = C:InferReasonCategory(item)
+			local reasonColor = "ffffaa33"
+			if cat == "keyword" then
+				reasonColor = "ffff7755"
+			elseif cat == "repeat" then
+				reasonColor = "ff55ccf0"
+			elseif cat == "aggressive" then
+				reasonColor = "ffcc88ff"
+			end
+			row.headerFS:SetText(format("|cff99a0aa[%s]|r |c%s%s|r  |c%s%s|r", timeStr, reasonColor, item.reason or "[未知]", color, item.player or ""))
+			row.msgFS:SetText(displayMsg)
+
+			local removable = C:GetEntryRemovableKeyword(item)
+			if removable then
+				row.actionBtn:SetLabel(L["RemoveKeywordQuick"])
+				row.actionBtn:Show()
+			elseif item.reasonType == "lesser" and item.matchedKeywords and item.matchedKeywords[1] then
+				row.actionBtn:SetLabel(L["LocateKeywordQuick"])
+				row.actionBtn:Show()
+			else
+				row.actionBtn:Hide()
+			end
+		end
+	)
+	list.frame:SetPoint("TOPLEFT", 0, -72)
+
+	function page:Refresh(keepOffset)
+		local entries, counts = C:GetFilteredHistory(ui.logFilter, ui.logSearch)
+		pills.all:SetLabel(format("%s(%d)", L["FilterAll"], counts.all))
+		pills.keyword:SetLabel(format("%s(%d)", L["LogCatKeyword"], counts.keyword))
+		pills["repeat"]:SetLabel(format("%s(%d)", L["LogCatRepeat"], counts["repeat"]))
+		pills.aggressive:SetLabel(format("%s(%d)", L["LogCatAggressive"], counts.aggressive))
+		pills.other:SetLabel(format("%s(%d)", L["LogCatOther"], counts.other))
+		for k, p in pairs(pills) do p:SetActive(k == ui.logFilter) end
+		clearBtn:SetDisabledState(counts.all == 0)
+
+		if customNotice then
+			statusFS:SetTextColor(COLORS.success[1], COLORS.success[2], COLORS.success[3], 1)
+			statusFS:SetText(customNotice)
+			customNotice = nil
+		else
+			statusFS:SetTextColor(COLORS.muted[1], COLORS.muted[2], COLORS.muted[3], 1)
+			statusFS:SetText(format(L["LogLiveStatus"], #entries, counts.all))
+		end
+
+		list:SetEmptyText((ui.logSearch ~= "" or ui.logFilter ~= "all") and L["NoSearchMatches"] or L["NoBlockedMessages"])
+		list:SetData(entries, keepOffset)
+		RefreshHeaderAndSidebar()
+	end
+
+	return page
+end
+
+local function EnsureMainFrame()
+	if ui.frame then return ui.frame end
+	if not _G.CreateFrame then return nil end
+
+	local frame = _G.CreateFrame("Frame", "EnhancedChatFilterFrame", _G.UIParent)
+	frame:SetSize(760, 540)
+	frame:SetPoint("CENTER", 0, 20)
+	if frame.SetFrameStrata then frame:SetFrameStrata("DIALOG") end
+	if frame.SetMovable then frame:SetMovable(true) end
+	if frame.SetClampedToScreen then frame:SetClampedToScreen(true) end
+	frame:EnableMouse(true)
+	SetFlatBackdrop(frame, COLORS.windowBg, COLORS.border)
+	frame:Hide()
+
+	if _G.UISpecialFrames then
+		local exists = false
+		for _, name in ipairs(_G.UISpecialFrames) do
+			if name == "EnhancedChatFilterFrame" then exists = true break end
+		end
+		if not exists then tinsert(_G.UISpecialFrames, "EnhancedChatFilterFrame") end
+	end
+
+	-- Top Header Bar (draggable)
+	local header = _G.CreateFrame("Frame", nil, frame)
+	header:SetPoint("TOPLEFT", 1, -1)
+	header:SetPoint("TOPRIGHT", -1, -1)
+	header:SetHeight(46)
+	header:EnableMouse(true)
+	if header.RegisterForDrag then header:RegisterForDrag("LeftButton") end
+	header:SetScript("OnDragStart", function() if frame.StartMoving then frame:StartMoving() end end)
+	header:SetScript("OnDragStop", function() if frame.StopMovingOrSizing then frame:StopMovingOrSizing() end end)
+	SetFlatBackdrop(header, COLORS.headerBg, {0, 0, 0, 0})
+
+	local headerLine = header:CreateTexture(nil, "BORDER")
+	headerLine:SetPoint("BOTTOMLEFT", 0, 0)
+	headerLine:SetPoint("BOTTOMRIGHT", 0, 0)
+	headerLine:SetHeight(1)
+	SetColorTex(headerLine, COLORS.border)
+
+	local icon = header:CreateTexture(nil, "ARTWORK")
+	icon:SetSize(24, 24)
+	icon:SetPoint("LEFT", 14, 0)
+	icon:SetTexture(ICON_PATH)
+	if icon.SetTexCoord then icon:SetTexCoord(0.08, 0.92, 0.08, 0.92) end
+
+	local titleFS = CreateLabel(header, addonName, "GameFontNormalLarge", COLORS.accent)
+	titleFS:SetPoint("LEFT", icon, "RIGHT", 10, 0)
+
+	local verFS = CreateLabel(header, "v" .. C:GetVersion(), "GameFontHighlightSmall", COLORS.muted)
+	verFS:SetPoint("LEFT", titleFS, "RIGHT", 8, -1)
+
+	local closeBtn = CreateButton(header, "×", 28, 28, "ghost", function() frame:Hide() end)
+	closeBtn:SetPoint("RIGHT", -10, 0)
+
+	local headerBadge = CreateLabel(header, "", "GameFontHighlightSmall", COLORS.cyan)
+	headerBadge:SetPoint("RIGHT", closeBtn, "LEFT", -14, 0)
+	headerBadge:SetJustifyH("RIGHT")
+	ui.headerBadge = headerBadge
+
+	-- Left Sidebar
+	local sidebar = _G.CreateFrame("Frame", nil, frame)
+	sidebar:SetPoint("TOPLEFT", 1, -47)
+	sidebar:SetPoint("BOTTOMLEFT", 1, 1)
+	sidebar:SetWidth(166)
+	SetFlatBackdrop(sidebar, COLORS.sidebarBg, {0, 0, 0, 0})
+
+	local sideLine = sidebar:CreateTexture(nil, "BORDER")
+	sideLine:SetPoint("TOPRIGHT", 0, 0)
+	sideLine:SetPoint("BOTTOMRIGHT", 0, 0)
+	sideLine:SetWidth(1)
+	SetColorTex(sideLine, COLORS.border)
+
+	local navDefs = {
+		{key = "general", label = L["TabGeneral"]},
+		{key = "keywords", label = L["TabKeywords"], badge = true},
+		{key = "loot", label = L["TabLoot"], badge = true},
+		{key = "log", label = L["TabLog"], badge = true},
+	}
+	ui.navButtons = {}
+	ui.navBadges = {}
+
+	for i, def in ipairs(navDefs) do
+		local nav = _G.CreateFrame("Button", nil, sidebar)
+		nav:SetPoint("TOPLEFT", 8, -14 - (i - 1) * 44)
+		nav:SetPoint("TOPRIGHT", -8, -14 - (i - 1) * 44)
+		nav:SetHeight(38)
+		SetFlatBackdrop(nav, {0, 0, 0, 0}, {0, 0, 0, 0})
+
+		local indicator = nav:CreateTexture(nil, "OVERLAY")
+		indicator:SetPoint("TOPLEFT", 0, -4)
+		indicator:SetPoint("BOTTOMLEFT", 0, 4)
+		indicator:SetWidth(3)
+		SetColorTex(indicator, COLORS.accent)
+		indicator:Hide()
+		nav.indicator = indicator
+
+		local label = CreateLabel(nav, def.label, "GameFontHighlight", COLORS.muted)
+		label:SetPoint("LEFT", 14, 0)
+		nav.label = label
+
+		if def.badge then
+			local badge = CreateLabel(nav, "0", "GameFontHighlightSmall", def.key == "log" and COLORS.cyan or COLORS.dim)
+			badge:SetPoint("RIGHT", -10, 0)
+			badge:SetJustifyH("RIGHT")
+			ui.navBadges[def.key] = badge
+		end
+
+		nav:SetScript("OnEnter", function(self)
+			if ui.activeTab ~= def.key then SetFillColor(self, COLORS.rowHoverBg) end
+		end)
+		nav:SetScript("OnLeave", function(self)
+			if ui.activeTab ~= def.key then SetFillColor(self, {0, 0, 0, 0}) end
+		end)
+		nav:SetScript("OnClick", function()
+			ui:SelectTab(def.key)
+		end)
+		ui.navButtons[def.key] = nav
+	end
+
+	local sideHint = CreateLabel(sidebar, L["SidebarSlashHint"], "GameFontHighlightSmall", COLORS.dim)
+	sideHint:SetPoint("BOTTOMLEFT", 14, 14)
+	sideHint:SetPoint("BOTTOMRIGHT", -14, 14)
+	if sideHint.SetWordWrap then sideHint:SetWordWrap(true) end
+
+	-- Right Content Area
+	local contentArea = _G.CreateFrame("Frame", nil, frame)
+	contentArea:SetPoint("TOPLEFT", 182, -62)
+	contentArea:SetPoint("BOTTOMRIGHT", -16, 16)
+
+	ui.confirmModal = CreateConfirmModal(frame)
+	ui.pages = {
+		general  = BuildGeneralPage(contentArea),
+		keywords = BuildKeywordsPage(contentArea),
+		loot     = BuildLootPage(contentArea),
+		log      = BuildLogPage(contentArea),
+	}
+	ui.ioModal = CreateImportExportModal(frame, function()
+		if ui.pages.keywords then ui.pages.keywords:Refresh() end
+	end)
+
+	ui.frame = frame
+	return frame
+end
+
+function ui:SelectTab(tabKey)
+	if not ui.frame then return end
+	if not ui.pages[tabKey] then tabKey = "general" end
+	ui.activeTab = tabKey
+	for key, page in pairs(ui.pages) do
+		if key == tabKey then
+			page:Show()
+			if page.Refresh then page:Refresh() end
+		else
+			page:Hide()
+		end
+	end
+	for key, nav in pairs(ui.navButtons) do
+		if key == tabKey then
+			SetFillColor(nav, COLORS.accentBg)
+			nav.indicator:Show()
+			nav.label:SetTextColor(COLORS.accent[1], COLORS.accent[2], COLORS.accent[3], 1)
+		else
+			SetFillColor(nav, {0, 0, 0, 0})
+			nav.indicator:Hide()
+			nav.label:SetTextColor(COLORS.muted[1], COLORS.muted[2], COLORS.muted[3], 1)
+		end
+	end
+end
+
+--------------- Public UI Entrypoints on C ---------------
+function C:ShowUI(tabKey)
+	local ok, frame = pcall(EnsureMainFrame)
+	if not ok or not frame then
+		print(L["UIInitFailed"], tostring(frame))
+		return false
+	end
+	frame:Show()
+	ui:SelectTab(tabKey or ui.activeTab or "general")
+	return true
+end
+
+function C:HideUI()
+	if ui.frame then ui.frame:Hide() end
+end
+
+function C:ToggleUI(tabKey)
+	if ui.frame and ui.frame:IsShown() then
+		if tabKey and tabKey ~= ui.activeTab then
+			ui:SelectTab(tabKey)
+			return true
+		end
+		ui.frame:Hide()
+		return false
+	end
+	return C:ShowUI(tabKey)
+end
+
+function C:OnBlockedHistoryUpdated()
+	if not ui.frame or not ui.frame:IsShown() then return end
+	if ui.historyRefreshPending then return end
+	local doRefresh = function()
+		ui.historyRefreshPending = false
+		if not ui.frame or not ui.frame:IsShown() then return end
+		RefreshHeaderAndSidebar()
+		if ui.activeTab == "log" and ui.pages.log then
+			ui.pages.log:Refresh(true)
+		elseif ui.activeTab == "general" and ui.pages.general then
+			ui.pages.general:Refresh()
+		end
+	end
+	if _G.C_Timer and _G.C_Timer.After then
+		ui.historyRefreshPending = true
+		_G.C_Timer.After(0.15, doRefresh)
+	else
+		doRefresh()
+	end
+end
+
+function C:OnLootFilterUpdated(id, link)
+	if not ui.frame or not ui.frame:IsShown() then return end
+	RefreshHeaderAndSidebar()
+	if ui.activeTab == "loot" and ui.pages.loot then
+		if link and ui.pages.loot.SetLootFeedback then
+			ui.pages.loot.SetLootFeedback(format(L["LootAddSuccess"], link), COLORS.success)
+		end
+		ui.pages.loot:Refresh()
+	end
+end
+
+function C:OnConfigChanged()
+	if not ui.frame or not ui.frame:IsShown() then return end
+	local active = ui.pages and ui.pages[ui.activeTab]
+	if active and active.Refresh then active:Refresh() end
+end

@@ -4,11 +4,18 @@ local B, L, C = unpack(ecf)
 
 local _G = _G
 -- Lua
-local floor, format, min, pairs, print, next, select, tconcat, tonumber, type = math.floor, format, math.min, pairs, print, next, select, table.concat, tonumber, type
+local floor, format, ipairs, max, min, next, pairs, pcall, print, select, sort, tconcat, tonumber, tostring, type =
+	math.floor, format, ipairs, math.max, math.min, next, pairs, pcall, print, select, table.sort, table.concat, tonumber, tostring, type
 -- WoW
-local GetCurrencyLink, GetItemInfo, GetTime, ITEMS = C_CurrencyInfo.GetCurrencyLink, C_Item.GetItemInfo or GetItemInfo, GetTime, ITEMS
+local GetCurrencyLink = C_CurrencyInfo and C_CurrencyInfo.GetCurrencyLink
+local GetCurrencyInfo = C_CurrencyInfo and C_CurrencyInfo.GetCurrencyInfo
+local GetItemInfo = (C_Item and C_Item.GetItemInfo) or _G.GetItemInfo
+local GetItemIconByID = (C_Item and C_Item.GetItemIconByID) or _G.GetItemIcon
+local GetTime = GetTime
+local ITEMS = _G.ITEMS or "ITEMS"
+local CURRENCY = _G.CURRENCY or "CURRENCY"
 
---Default Options
+-- Default Options
 local defaults = {
 	enableDND = true, -- DND
 	enableCFA = true, -- Achievement Filter
@@ -28,13 +35,27 @@ local defaults = {
 	lootItemFilterList = {[71096] = true, [49655] = true}, -- item list, [id] = true
 	lootCurrencyFilterList = {}, -- Currency list, [id] = true
 	lootQualityMin = 0, -- loot quality filter, 0..4 = poor..epic
-	advancedConfig = false, -- show advancedConfig
+	advancedConfig = false, -- legacy saved key kept for compatibility
 	blockedPlayers = {}, -- blocked players list, [serverName] = {[guid] = times}
 	blockedMsgs = {}, -- blocked players' msgs, [serverName] = {[msg] = times}
 	minimap = {hide = false, minimapPos = 225}, -- minimap button state, managed by LibDBIcon
 }
 
---http://www.wowwiki.com/USERAPI_StringHash
+local function CopyDefaults(src)
+	if type(src) ~= "table" then return src end
+	local dst = {}
+	for k, v in pairs(src) do
+		dst[k] = CopyDefaults(v)
+	end
+	return dst
+end
+
+local function Trim(s)
+	if type(s) ~= "string" then return "" end
+	return (s:match("^%s*(.-)%s*$")) or ""
+end
+
+-- http://www.wowwiki.com/USERAPI_StringHash
 local function StringHash(text)
 	local counter, len = 1, #text
 	for i = 1, len, 3 do
@@ -46,43 +67,61 @@ local function StringHash(text)
 	return counter%4294967291 -- 2^32 - 5: Prime (and different from the prime in the loop)
 end
 
---------------- ECF functions ---------------
--- GetItemInfo Cache
+--------------- Item Info Cache ---------------
 -- GetItemInfo() returns nil if it's not available locally and requires a query to the server.
 -- ItemInfoRequested: [id] = value.
--- value =	0: newly added, can be invalid;
--- 			1: default config in DB, change to link.
+-- value = 0: newly added, can be invalid;
+--         1: default config in DB, change to link.
 local ItemInfoRequested = {}
-B:AddEventScript("GET_ITEM_INFO_RECEIVED",function(self,_,id)
+B:AddEventScript("GET_ITEM_INFO_RECEIVED", function(self, _, id)
 	local v = ItemInfoRequested[id]
 	if not v then return end
-	local _, link = GetItemInfo(id)
+	local _, link = GetItemInfo and GetItemInfo(id)
 	if v == 0 then -- while adding
 		if link then -- if valid
 			C.db.lootItemFilterList[id] = link
 		else
-			print(format(L["NotExists"],ITEMS,id))
+			print(format(L["NotExists"], ITEMS, id))
 		end
 	elseif v == 1 then -- change true to link
 		if link then C.db.lootItemFilterList[id] = link end
 	end
 	ItemInfoRequested[id] = nil
+	if C.OnLootFilterUpdated then
+		pcall(C.OnLootFilterUpdated, C, id, link)
+	end
 end)
 
---Make sure that blackWord won't be filtered by filterCharList and utf-8 list
-local function CheckBlacklist(blackWord, r)
+-- Make sure that blackWord won't be filtered by filterCharList and utf-8 list
+local function CheckBlacklist(blackWord, isRegex)
 	local newWord = B.utf8replace(blackWord)
-	if not r then newWord=newWord:gsub(B.RegexCharList, "") end
-	if newWord ~= blackWord or blackWord == "" then return true end -- Also report "" as invalid
+	if not isRegex then newWord = newWord:gsub(B.RegexCharList, "") end
+	if newWord ~= blackWord or blackWord == "" then return true end
 end
 
---Initialize and convert old config to new one
+local function RefreshKeywordCleanupFlag()
+	if not C.db or not C.db.totalBlackWordsFiltered then
+		C.shouldEnableKeywordCleanup = false
+		return
+	end
+	local sum = 0
+	for _, v in pairs(C.db.blackWordList) do
+		if not v.lesser then sum = sum + 1 end
+	end
+	C.shouldEnableKeywordCleanup = sum > 50
+end
+
+-- Initialize and convert old config to new one
 B:AddInitScript(function()
-	if type(ecfDB) ~= "table" or next(ecfDB) == nil then ecfDB = defaults end
+	if type(ecfDB) ~= "table" or next(ecfDB) == nil then
+		ecfDB = CopyDefaults(defaults)
+	end
 	C.db = ecfDB
-	for k in pairs(C.db) do if defaults[k] == nil then C.db[k] = nil end end -- remove old keys
-	for k,v in pairs(defaults) do
-		if C.db[k] == nil then C.db[k] = v end
+	for k in pairs(C.db) do
+		if defaults[k] == nil then C.db[k] = nil end -- remove old keys
+	end
+	for k, v in pairs(defaults) do
+		if C.db[k] == nil then C.db[k] = CopyDefaults(v) end
 	end
 	-- Repair a corrupted minimap table without touching any other saved setting
 	local mm = C.db.minimap
@@ -92,576 +131,511 @@ B:AddInitScript(function()
 	end
 	if type(mm.hide) ~= "boolean" then mm.hide = defaults.minimap.hide end
 	if type(mm.minimapPos) ~= "number" then mm.minimapPos = defaults.minimap.minimapPos end
+
 	for id, info in pairs(C.db.lootItemFilterList) do
 		if info == true then ItemInfoRequested[id] = 1 end
 	end
-	--Cleanup blackwordsList: Remove rarely used keywords
+
+	-- Cleanup blackwordsList: Remove rarely used keywords
 	if C.db.totalBlackWordsFiltered then
-		local sum = 0
-		for _,v in pairs(C.db.blackWordList) do if not v.lesser then sum = sum + 1 end end
-		--Enable cleanup record only when total keywords > 50
-		C.shouldEnableKeywordCleanup = sum > 50
+		RefreshKeywordCleanupFlag()
 		if C.shouldEnableKeywordCleanup and C.db.totalBlackWordsFiltered > 1000 then
-			for k,v in pairs(C.db.blackWordList) do
-				if not v.lesser and not v.count then C.db.blackWordList[k] = nil else v.count = nil end
+			for k, v in pairs(C.db.blackWordList) do
+				if not v.lesser and not v.count then
+					C.db.blackWordList[k] = nil
+				else
+					v.count = nil
+				end
 			end
 			C.db.totalBlackWordsFiltered = 0
+			RefreshKeywordCleanupFlag()
 		end
 	end
 end)
 
---------------- Options ---------------
---These settings won't be saved
-C.UI = {
-	regexToggle = false,
-	lesserToggle = false,
-	lootType = "ITEMS",
-	stringIO = "",-- blackWord input
-	wordChosen = "",
-	wordChosenIsLesser = false,
-	lootIDChosen = false,
-	lootTypeChosen = "",
-}
-
-local colorT = {} -- used in lootFilter
-for i=0, 4 do
-	colorT[i]=ITEM_QUALITY_COLORS[i].hex.._G["ITEM_QUALITY"..i.."_DESC"].."|r"
+--------------- Config & Stats API ---------------
+function C:GetVersion()
+	if C_AddOns and C_AddOns.GetAddOnMetadata then
+		return C_AddOns.GetAddOnMetadata(addonName, "Version") or ""
+	end
+	if _G.GetAddOnMetadata then
+		return _G.GetAddOnMetadata(addonName, "Version") or ""
+	end
+	return ""
 end
 
-local function AddBlackWord(word, r, l)
-	if CheckBlacklist(word, r) or (r and not pcall(string.find, "", word)) then
-		print(format(L["IncludeAutofilteredWord"],word))
+function C:GetSetting(key)
+	if not C.db then return nil end
+	if key == "minimapButton" then
+		return not C.db.minimap.hide
+	elseif key == "autoCleanup" then
+		return type(C.db.totalBlackWordsFiltered) == "number"
+	end
+	return C.db[key]
+end
+
+function C:SetSetting(key, value)
+	if not C.db then return end
+	if key == "minimapButton" then
+		C:SetMinimapButtonShown(not not value)
+	elseif key == "autoCleanup" then
+		C.db.totalBlackWordsFiltered = value and 0 or false
+		if not value then
+			for _, v in pairs(C.db.blackWordList) do v.count = nil end
+		end
+		RefreshKeywordCleanupFlag()
+	elseif key == "lesserBlackWordThreshold" then
+		local n = floor(tonumber(value) or 3)
+		if n < 2 then n = 2 elseif n > 5 then n = 5 end
+		C.db.lesserBlackWordThreshold = n
+	elseif key == "lootQualityMin" then
+		local n = floor(tonumber(value) or 0)
+		if n < 0 then n = 0 elseif n > 4 then n = 4 end
+		C.db.lootQualityMin = n
 	else
-		local tbl = {}
-		if l then tbl.lesser = l end
-		if r then tbl.regex = not not r end
-		C.db.blackWordList[r and word or word:upper()] = tbl
+		C.db[key] = value
+		if key == "enableCommunity" then
+			B:ApplyCommunitySetting(value)
+		end
+	end
+	if C.OnConfigChanged then
+		pcall(C.OnConfigChanged, C, key, value)
 	end
 end
 
-local function adv() return not C.db.advancedConfig end
+local GENERAL_FILTER_KEYS = {
+	"enableDND", "enableCFA", "enableMSF", "enableLanguage", "enableAggressive",
+	"enableRepeat", "enableInvite", "enableCommunity", "addonRAF", "addonQRF",
+}
 
-local options = {
-	type = "group",
-	name = addonName.." "..C_AddOns.GetAddOnMetadata(addonName, "Version"),
-	get = function(info) return (C.db[info[#info]] ~= nil and C.db or C.UI)[info[#info]] end,
-	set = function(info, value)
-		local key = info[#info]
-		local target = C.db[key] ~= nil and C.db or C.UI
-		target[key] = value
-		if key == "enableCommunity" then B:ApplyCommunitySetting(value) end
-	end,
-	childGroups = "tab",
-	args = {},
-}
-options.args.General = {
-	type = "group",
-	name = L["General"],
-	order = 1,
-	args = {
-		advancedConfig = {
-			type = "toggle",
-			name = L["DisplayAdvancedConfig"],
-			desc = L["DisplayAdvancedConfigTooltips"],
-			order = 1,
-			confirm = adv,
-		},
-		minimapButton = {
-			type = "toggle",
-			name = L["MinimapButton"],
-			desc = L["MinimapButtonTooltip"],
-			order = 2,
-			get = function() return not C.db.minimap.hide end,
-			set = function(_, value) C:SetMinimapButtonShown(value) end,
-		},
-		line1 = {
-			type = "header",
-			name = L["Chat"],
-			order = 10,
-		},
-		enableDND = {
-			type = "toggle",
-			name = L["DND"],
-			desc = L["DNDfilterTooltip"],
-			order = 11,
-		},
-		enableCFA = {
-			type = "toggle",
-			name = L["Achievement"],
-			desc = L["AchievementFilterTooltip"],
-			order = 12,
-		},
-		enableMSF = {
-			type = "toggle",
-			name = L["MonsterSay"],
-			desc = L["MonsterSayFilterTooltip"],
-			order = 13,
-		},
-		enableLanguage = {
-			type = "toggle",
-			name = L["BlockOtherLanguages"],
-			desc = L["BlockOtherLanguagesTooltip"],
-			order = 14,
-		},
-		enableAggressive = {
-			type = "toggle",
-			name = L["Aggressive"],
-			desc = L["AggressiveTooltip"],
-			order = 15,
-		},
-		line2 = {
-			type = "header",
-			name = L["RepeatOptions"],
-			order = 20,
-		},
-		enableRepeat = {
-			type = "toggle",
-			name = L["RepeatFilter"],
-			desc = L["RepeatFilterTooltips"],
-			order = 21,
-		},
-		repeatFilterGroup = {
-			type = "toggle",
-			name = L["FilterGroup"],
-			desc = L["FilterGroupTooltips"],
-			order = 22,
-			disabled = function() return not C.db.enableRepeat end,
-		},
-		line3 = {
-			type = "header",
-			name = L["Social"],
-			order = 30,
-		},
-		enableInvite = {
-			type = "toggle",
-			name = L["BlockStrangersInvite"],
-			desc = L["BlockStrangersInviteTooltip"],
-			order = 31,
-		},
-		enableCommunity = {
-			type = "toggle",
-			name = L["BlockCommunityInvite"],
-			desc = L["BlockCommunityInviteTooltip"],
-			order = 32,
-		},
-		line4 = {
-			type = "header",
-			name = L["Addons"],
-			order = 40,
-		},
-		addonRAF = {
-			type = "toggle",
-			name = L["RaidAlert"],
-			desc = L["RaidAlertFilterTooltip"],
-			order = 41,
-		},
-		addonQRF = {
-			type = "toggle",
-			name = L["QuestReport"],
-			desc = L["QuestReportFilterTooltip"],
-			order = 42,
-		},
-	},
-}
-options.args.blackListTab = {
-	type = "group",
-	name = L["BlackwordFilter"],
-	order = 11,
-	args = {
-		blackWordList = {
-			type = "select",
-			name = L["BlackwordList"],
-			order = 1,
-			get = function() return not C.UI.wordChosenIsLesser and C.UI.wordChosen end,
-			set = function(_,value) C.UI.wordChosen, C.UI.wordChosenIsLesser = value, false end,
-			values = function()
-				local blacklistname = {}
-				for key,v in pairs(C.db.blackWordList) do if not v.lesser then blacklistname[key] = key end end
-				return blacklistname
-			end,
-		},
-		lesserBlackWordList = {
-			type = "select",
-			name = L["LesserBlackwordList"],
-			order = 2,
-			get = function() return C.UI.wordChosenIsLesser and C.UI.wordChosen end,
-			set = function(_,value) C.UI.wordChosen, C.UI.wordChosenIsLesser = value, true end,
-			values = function()
-				local blacklistname = {}
-				for key,v in pairs(C.db.blackWordList) do if v.lesser then blacklistname[key] = key end end
-				return blacklistname
-			end,
-			hidden = adv
-		},
-		DeleteButton = {
-			type = "execute",
-			name = REMOVE,
-			order = 3,
-			func = function()
-				C.db.blackWordList[C.UI.wordChosen] = nil
-				C.UI.wordChosen = ""
-			end,
-			disabled = function() return C.UI.wordChosen == "" end,
-		},
-		ClearUpButton = {
-			type = "execute",
-			name = L["ClearUp"],
-			order = 4,
-			func = function()
-				C.db.blackWordList = {}
-				C.UI.wordChosen = ""
-			end,
-			confirm = true,
-			confirmText = format(L["DoYouWantToClear"],L["BlackList"]),
-			disabled = function() return next(C.db.blackWordList) == nil end,
-		},
-		line1 = {
-			type = "header",
-			name = "",
-			order = 10,
-		},
-		blackword = {
-			type = "input",
-			name = L["AddBlackWordTitle"],
-			order = 11,
-			get = nil,
-			set = function(_,value) AddBlackWord(value, C.UI.regexToggle, C.UI.lesserToggle) end,
-		},
-		regexToggle = {
-			type = "toggle",
-			name = L["Regex"],
-			desc = L["RegexTooltip"],
-			order = 12,
-			hidden = adv,
-		},
-		lesserToggle = {
-		type = "toggle",
-		name = L["LesserBlackWord"],
-		desc = L["LesserBlackWordTooltip"],
-		order = 13,
-		hidden = adv,
-	},
-	line1_5 = {
-		type = "header",
-		name = L["BatchAdd"],
-		order = 15,
-	},
-	batchAdd = {
-		type = "input",
-		name = L["BatchAddTitle"],
-		desc = L["BatchAddDesc"],
-		order = 16,
-		get = nil,
-		set = function(_,value)
-			if value == "" then return end
-			local count = 0
-			-- 按英文逗号分割
-			for word in value:gmatch("([^,]+)") do
-				-- 去除首尾空格
-				word = word:match("^%s*(.-)%s*$")
-				if word ~= "" then
-					AddBlackWord(word, C.UI.regexToggle, C.UI.lesserToggle)
-					count = count + 1
+function C:GetGeneralStats()
+	local enabledFilters = 0
+	for _, key in ipairs(GENERAL_FILTER_KEYS) do
+		if C.db and C.db[key] then enabledFilters = enabledFilters + 1 end
+	end
+	local keywordCount, lesserCount, regexCount = 0, 0, 0
+	if C.db and C.db.blackWordList then
+		for _, v in pairs(C.db.blackWordList) do
+			keywordCount = keywordCount + 1
+			if v.lesser then lesserCount = lesserCount + 1 end
+			if v.regex then regexCount = regexCount + 1 end
+		end
+	end
+	return {
+		enabledFilters = enabledFilters,
+		totalFilters = #GENERAL_FILTER_KEYS,
+		keywordCount = keywordCount,
+		lesserCount = lesserCount,
+		regexCount = regexCount,
+		blockedCount = C.blockedHistory and #C.blockedHistory or 0,
+	}
+end
+
+--------------- Keyword API ---------------
+function C:AddBlackWord(word, isRegex, isLesser)
+	word = Trim(word)
+	if CheckBlacklist(word, isRegex) or (isRegex and not pcall(string.find, "", word)) then
+		return false, format(L["IncludeAutofilteredWord"], word)
+	end
+	local tbl = {}
+	if isLesser then tbl.lesser = true end
+	if isRegex then tbl.regex = true end
+	local storedKey = isRegex and word or word:upper()
+	C.db.blackWordList[storedKey] = tbl
+	RefreshKeywordCleanupFlag()
+	return true, storedKey
+end
+
+function C:BatchAddBlackWords(text, isRegex, isLesser)
+	if type(text) ~= "string" then return 0, {}, {} end
+	local normalized = text:gsub("\r\n", "\n"):gsub("\r", "\n")
+	if not isRegex then
+		-- Support English/Chinese commas and semicolons in addition to newlines
+		normalized = normalized:gsub("\239\188\140", "\n") -- ，
+			:gsub("\239\188\155", "\n") -- ；
+			:gsub("[,;]", "\n")
+	end
+	local addedKeys, failedWords = {}, {}
+	for piece in normalized:gmatch("([^\n]+)") do
+		local word = Trim(piece)
+		if word ~= "" then
+			local ok, res = C:AddBlackWord(word, isRegex, isLesser)
+			if ok then
+				addedKeys[#addedKeys + 1] = res
+			else
+				failedWords[#failedWords + 1] = word
+			end
+		end
+	end
+	return #addedKeys, failedWords, addedKeys
+end
+
+function C:RemoveBlackWord(key)
+	if not key or not C.db.blackWordList[key] then return false end
+	C.db.blackWordList[key] = nil
+	RefreshKeywordCleanupFlag()
+	return true
+end
+
+function C:ClearBlackWords()
+	C.db.blackWordList = {}
+	RefreshKeywordCleanupFlag()
+end
+
+function C:GetBlackWordEntries(filterType, search)
+	filterType = filterType or "all"
+	local q = Trim(search or ""):lower()
+	local entries = {}
+	local counts = {all = 0, normal = 0, lesser = 0, regex = 0}
+	for key, v in pairs(C.db.blackWordList) do
+		local isLesser = not not v.lesser
+		local isRegex = not not v.regex
+		counts.all = counts.all + 1
+		if isLesser then counts.lesser = counts.lesser + 1 end
+		if isRegex then counts.regex = counts.regex + 1 end
+		if not isLesser and not isRegex then counts.normal = counts.normal + 1 end
+
+		local matchesFilter =
+			filterType == "all"
+			or (filterType == "normal" and not isLesser and not isRegex)
+			or (filterType == "lesser" and isLesser)
+			or (filterType == "regex" and isRegex)
+		if matchesFilter then
+			if q == "" or key:lower():find(q, 1, true) then
+				entries[#entries + 1] = {
+					key = key,
+					regex = isRegex,
+					lesser = isLesser,
+					count = v.count,
+				}
+			end
+		end
+	end
+	sort(entries, function(a, b) return a.key < b.key end)
+	return entries, counts
+end
+
+function C:ExportBlackWords()
+	local keys = {}
+	for key in pairs(C.db.blackWordList) do
+		keys[#keys + 1] = key
+	end
+	sort(keys)
+	local blackStringList = {}
+	for _, key in ipairs(keys) do
+		local v = C.db.blackWordList[key]
+		blackStringList[#blackStringList + 1] = format("%s,%s,%s", key, v.regex and "r" or "", v.lesser and "l" or "")
+	end
+	local blackString = tconcat(blackStringList, ";")
+	return blackString .. "@" .. StringHash(blackString)
+end
+
+function C:ImportBlackWords(value)
+	value = Trim(value)
+	if value == "" then
+		return false, 0, 0, L["EmptyString"]
+	end
+	local wordString, hashString = value:match("^([^@]*)@([^@]+)$")
+	if not wordString or tonumber(hashString) ~= StringHash(wordString) then
+		return false, 0, 0, L["StringHashMismatch"]
+	end
+	local added, failed = 0, 0
+	for newWord, r, l in wordString:gmatch("([^;,]+),(r?),(l?)") do
+		local ok = C:AddBlackWord(newWord, r == "r", l == "l")
+		if ok then
+			added = added + 1
+		else
+			failed = failed + 1
+		end
+	end
+	return true, added, failed, L["ImportSuccess"]
+end
+
+function C:TestMessage(msg)
+	if not B.EvaluateMessagePreview then
+		return {blocked = false, threshold = C.db and C.db.lesserBlackWordThreshold or 3}
+	end
+	local blocked, reason, reasonType, matchedKeywords = B:EvaluateMessagePreview(msg)
+	return {
+		blocked = not not blocked,
+		reason = reason,
+		reasonType = reasonType,
+		matchedKeywords = matchedKeywords,
+		threshold = C.db and C.db.lesserBlackWordThreshold or 3,
+	}
+end
+
+--------------- Loot Filter API ---------------
+function C:GetQualityOptions()
+	local result = {}
+	for i = 0, 4 do
+		local colorInfo = _G.ITEM_QUALITY_COLORS and _G.ITEM_QUALITY_COLORS[i]
+		local hex = colorInfo and colorInfo.hex or "|cffffffff"
+		local name = _G["ITEM_QUALITY" .. i .. "_DESC"] or tostring(i)
+		result[#result + 1] = {
+			value = i,
+			hex = hex,
+			name = name,
+			label = L["QualityOption" .. i] or (hex .. name .. "|r"),
+		}
+	end
+	return result
+end
+
+function C:ParseLootInput(input, defaultType)
+	if type(input) == "number" then
+		local id = floor(input)
+		if id > 0 then return defaultType or "ITEMS", id end
+		return nil, nil
+	end
+	local text = Trim(input)
+	if text == "" then return nil, nil end
+	local itemID = text:match("|Hitem:(%d+)")
+	if itemID then
+		return "ITEMS", tonumber(itemID)
+	end
+	local currencyID = text:match("|Hcurrency:(%d+)")
+	if currencyID then
+		return "CURRENCY", tonumber(currencyID)
+	end
+	local numeric = tonumber(text)
+	if numeric and numeric > 0 and floor(numeric) == numeric then
+		return defaultType or "ITEMS", numeric
+	end
+	return nil, nil
+end
+
+function C:AddLootFilter(input, defaultType)
+	local lootType, id = C:ParseLootInput(input, defaultType)
+	if not lootType or not id then
+		return false, "bad_id", L["BadID"]
+	end
+	if lootType == "ITEMS" then
+		ItemInfoRequested[id] = 0
+		local _, link = GetItemInfo and GetItemInfo(id)
+		if link then
+			ItemInfoRequested[id] = nil
+			C.db.lootItemFilterList[id] = link
+			return true, "added", link, lootType, id
+		end
+		return true, "pending", format(L["LootItemPending"], id), lootType, id
+	else
+		local link = GetCurrencyLink and GetCurrencyLink(id, 0)
+		if link then
+			C.db.lootCurrencyFilterList[id] = link
+			return true, "added", link, lootType, id
+		end
+		return false, "not_found", format(L["NotExists"], CURRENCY, id), lootType, id
+	end
+end
+
+function C:RemoveLootFilter(lootType, id)
+	if not id then return false end
+	local list = lootType == "CURRENCY" and C.db.lootCurrencyFilterList or C.db.lootItemFilterList
+	if list[id] == nil then return false end
+	list[id] = nil
+	return true
+end
+
+function C:ClearLootFilters()
+	C.db.lootItemFilterList = {}
+	C.db.lootCurrencyFilterList = {}
+end
+
+function C:GetLootEntries(filterType)
+	filterType = filterType or "all"
+	local entries = {}
+	local counts = {all = 0, items = 0, currency = 0}
+	for id, v in pairs(C.db.lootItemFilterList) do
+		counts.all = counts.all + 1
+		counts.items = counts.items + 1
+		if filterType == "all" or filterType == "ITEMS" then
+			local link = type(v) == "string" and v or (GetItemInfo and select(2, GetItemInfo(id)))
+			local icon = GetItemIconByID and GetItemIconByID(id)
+			if not icon and GetItemInfo then icon = select(10, GetItemInfo(id)) end
+			entries[#entries + 1] = {
+				lootType = "ITEMS",
+				id = id,
+				link = link or format(L["LootItemFallback"], id),
+				hyperlink = type(link) == "string" and link or ("item:" .. id),
+				icon = icon,
+			}
+		end
+	end
+	for id, v in pairs(C.db.lootCurrencyFilterList) do
+		counts.all = counts.all + 1
+		counts.currency = counts.currency + 1
+		if filterType == "all" or filterType == "CURRENCY" then
+			local info = GetCurrencyInfo and GetCurrencyInfo(id)
+			local icon = type(info) == "table" and info.iconFileID or nil
+			local link = type(v) == "string" and v or (GetCurrencyLink and GetCurrencyLink(id, 0))
+			entries[#entries + 1] = {
+				lootType = "CURRENCY",
+				id = id,
+				link = link or format(L["LootCurrencyFallback"], id),
+				hyperlink = "currency:" .. id,
+				icon = icon,
+			}
+		end
+	end
+	sort(entries, function(a, b)
+		if a.lootType ~= b.lootType then return a.lootType < b.lootType end
+		return a.id < b.id
+	end)
+	return entries, counts
+end
+
+--------------- Blocked History API ---------------
+function C:SanitizeAndTruncateMessage(msg, maxChars)
+	maxChars = maxChars or 100
+	local clean = type(msg) == "string" and msg or ""
+	clean = clean:gsub("|H.-|h(.-)|h", "%1")
+	clean = clean:gsub("|c%x%x%x%x%x%x%x%x", "")
+	clean = clean:gsub("|cn[%w_]+:", "")
+	clean = clean:gsub("|r", "")
+	clean = clean:gsub("|A.-|a", "")
+
+	local truncated = clean
+	if #clean > maxChars then
+		local len = 0
+		local lastPos = 1
+		for pos = 1, #clean do
+			local byte = clean:byte(pos)
+			if byte < 128 or byte >= 192 then
+				len = len + 1
+				if len == maxChars + 1 then
+					lastPos = pos - 1
+					break
 				end
 			end
-			if count > 0 then
-				print(format(L["BatchAddSuccess"], count))
-			end
-		end,
-		width = "full",
-	},
-		line2 = {
-			type = "header",
-			name = OPTIONS,
-			order = 20,
-		},
-		AutoCleanup = {
-			type = "toggle",
-			name = L["AutoCleanupKeywords"],
-			desc = L["AutoCleanupKeywordsTooltip"],
-			order = 21,
-			get = function() return type(C.db.totalBlackWordsFiltered) == "number" end,
-			set = function(_,value)
-				C.db.totalBlackWordsFiltered = value and 0 or false
-				if not value then for _,v in pairs(C.db.blackWordList) do v.count = nil end end
-			end,
-		},
-		blackWordFilterGroup = {
-			type = "toggle",
-			name = L["FilterGroup"],
-			desc = L["FilterGroupTooltips"],
-			order = 22,
-		},
-		lesserBlackWordThreshold = {
-			type = "range",
-			name = L["LesserBlackWordThreshold"],
-			desc = L["LesserBlackWordThresholdTooltips"],
-			order = 23,
-			min = 2,
-			max = 5,
-			step = 1,
-			hidden = adv,
-		},
-		line3 = {
-			type = "header",
-			name = L["StringIO"],
-			order = 30,
-		},
-		stringIO = {
-			type = "input",
-			name = "",
-			order = 31,
-			width = "full",
-		},
-		export = {
-			type = "execute",
-			name = L["Export"],
-			order = 32,
-			func = function()
-				local blackStringList = {}
-				for key,v in pairs(C.db.blackWordList) do
-					blackStringList[#blackStringList+1] = format("%s,%s,%s",key,v.regex and "r" or "",v.lesser and "l" or "")
-				end
-				local blackString = tconcat(blackStringList,";")
-				C.UI.stringIO = blackString.."@"..StringHash(blackString)
-			end,
-		},
-		import = {
-			type = "execute",
-			name = L["Import"],
-			order = 33,
-			func = function()
-				local value = C.UI.stringIO
-				if value == "" then
-					print(L["EmptyString"])
-					return
-				end
-				local wordString, HashString = value:match("^([^@]*)@([^@]+)$")
-				if not wordString or tonumber(HashString) ~= StringHash(wordString) then
-					print(L["StringHashMismatch"])
-				else
-					for newWord, r, l in wordString:gmatch("([^;,]+),(r?),(l?)") do
-						AddBlackWord(newWord, r == "r", l == "l")
-					end
-					print(L["ImportSuccess"])
-				end
-				C.UI.stringIO = ""
-			end,
-		},
-	},
-}
-options.args.lootFilter = {
-	type = "group",
-	name = L["LootFilter"],
-	order = 12,
-	args = {
-		itemFilterList = {
-			type = "select",
-			name = L["ItemFilterList"],
-			order = 1,
-			get = function() return C.UI.lootTypeChosen == "ITEMS" and C.UI.lootIDChosen end,
-			set = function(_,value) C.UI.lootIDChosen, C.UI.lootTypeChosen = value, "ITEMS" end,
-			values = function()
-				local itemFilterLinkList = {}
-				for key,v in pairs(C.db.lootItemFilterList) do itemFilterLinkList[key] = type(v) == "string" and v or select(2,GetItemInfo(key)) end
-				return itemFilterLinkList
-			end,
-		},
-		currencyFilterList = {
-			type = "select",
-			name = L["CurrencyFilterList"],
-			order = 2,
-			get = function() return C.UI.lootTypeChosen == "CURRENCY" and C.UI.lootIDChosen end,
-			set = function(_,value) C.UI.lootIDChosen, C.UI.lootTypeChosen = value, "CURRENCY" end,
-			values = function() return C.db.lootCurrencyFilterList end,
-		},
-		DeleteButton = {
-			type = "execute",
-			name = REMOVE,
-			order = 3,
-			func = function()
-				(C.UI.lootTypeChosen == "ITEMS" and C.db.lootItemFilterList or C.db.lootCurrencyFilterList)[C.UI.lootIDChosen] = nil
-				C.UI.lootIDChosen = false
-			end,
-			disabled = function() return not C.UI.lootIDChosen end,
-		},
-		ClearUpButton = {
-			type = "execute",
-			name = L["ClearUp"],
-			order = 4,
-			func = function() C.db.lootItemFilterList, C.db.lootCurrencyFilterList, C.UI.lootIDChosen = {}, {}, false end,
-			confirm = true,
-			confirmText = format(L["DoYouWantToClear"],L["LootFilter"]),
-			disabled = function() return next(C.db.lootItemFilterList) == nil and next(C.db.lootCurrencyFilterList) == nil end,
-		},
-		line1 = {
-			type = "header",
-			name = "",
-			order = 10,
-		},
-		addItem = {
-			type = "input",
-			name = L["AddItemWithID"],
-			order = 11,
-			get = nil,
-			set = function(_,value)
-				local id = tonumber(value)
-				if not id then print(L["BadID"]) return end
-				if C.UI.lootType == "ITEMS" then
-					ItemInfoRequested[id] = 0
-					local _, link = GetItemInfo(id)
-					if link then
-						ItemInfoRequested[id] = nil
-						C.db.lootItemFilterList[id] = link
-					end
-				else
-					local link = GetCurrencyLink(id,0)
-					if link then
-						C.db.lootCurrencyFilterList[id] = link
-					else
-						print(format(L["NotExists"],C.UI.lootType,id))
-					end
-				end
-			end,
-		},
-		lootType = {
-			type = "select",
-			name = TYPE,
-			order = 12,
-			values = {["ITEMS"] = ITEMS, ["CURRENCY"] = CURRENCY},
-		},
-		line2 = {
-			type = "header",
-			name = L["LootQualityFilter"],
-			order = 50,
-		},
-		lootQualityMin = {
-			type = "select",
-			name = L["LootQualityFilter"],
-			desc = L["LootQualityFilterTooltips"],
-			order = 51,
-			values = colorT,
-		},
-	},
-}
-options.args.blockedContent = {
-	type = "group",
-	name = L["BlockedContent"],
-	order = 13,
-	args = {
-		description = {
-			type = "description",
-			name = L["BlockedContentDesc"],
-			order = 1,
-		},
-		refresh = {
-			type = "execute",
-			name = L["Refresh"],
-			order = 2,
-			func = function()
-				-- Force refresh UI
-				LibStub("AceConfigRegistry-3.0"):NotifyChange(addonName)
-			end,
-		},
-		clear = {
-			type = "execute",
-			name = L["ClearHistory"],
-			order = 3,
-			func = function()
-				-- Clear history
-				local history = C.blockedHistory
-				for i = #history, 1, -1 do
-					history[i] = nil
-				end
-				LibStub("AceConfigRegistry-3.0"):NotifyChange(addonName)
-			end,
-			confirm = true,
-			confirmText = L["ConfirmClearHistory"],
-		},
-		line1 = {
-			type = "header",
-			name = L["RecentBlocked"],
-			order = 10,
-		},
-		blockedList = {
-			type = "description",
-			name = function()
-				local history = C.blockedHistory or {}
-				if #history == 0 then
-					return L["NoBlockedMessages"]
-				end
-				
-				local lines = {}
-				local currentTime = GetTime()
-				for i = 1, min(50, #history) do
-					local entry = history[i]
-					local timeAgo = currentTime - entry.time
-					local timeStr
-					if timeAgo < 60 then
-						timeStr = format(L["SecondsAgo"], floor(timeAgo))
-					elseif timeAgo < 3600 then
-						timeStr = format(L["MinutesAgo"], floor(timeAgo/60))
-					else
-						timeStr = format(L["HoursAgo"], floor(timeAgo/3600))
-					end
-					
-					-- Truncate long messages
-					local displayMsg = entry.msg
-					-- Remove color codes and links to avoid display issues
-					displayMsg = displayMsg:gsub("|H.-|h(.-)|h", "%1")
-					displayMsg = displayMsg:gsub("|c%x%x%x%x%x%x%x%x", "")
-					displayMsg = displayMsg:gsub("|cn[%w_]+:", "")
-					displayMsg = displayMsg:gsub("|r", "")
-					displayMsg = displayMsg:gsub("|A.-|a", "")
-					-- Safe UTF-8 truncate
-					if #displayMsg > 100 then
-						local len = 0
-						local lastPos = 1
-						for pos = 1, #displayMsg do
-							local byte = displayMsg:byte(pos)
-							-- Check if this is the start of a UTF-8 character
-							if byte < 128 or byte >= 192 then
-								len = len + 1
-								if len == 101 then
-									lastPos = pos - 1
-									break
-								end
-							end
-						end
-						if len > 100 then displayMsg = displayMsg:sub(1, lastPos) .. "..." end
-					end
-					
-					local classColor = entry.class and RAID_CLASS_COLORS[entry.class]
-					local color = classColor and classColor.colorStr or "ffffffff"
-					lines[#lines+1] = format("|cffaaaaaa[%s]|r|cffff9900%s|r |c%s%s|r: %s", timeStr, entry.reason or "[未知]", color, entry.player, displayMsg)
-				end
-				return tconcat(lines, "\n")
-			end,
-			order = 11,
-			fontSize = "medium",
-		},
-	},
-}
-LibStub("AceConfigRegistry-3.0"):RegisterOptionsTable(addonName, options)
-C.settingsFrame, C.settingsCategoryID = LibStub("AceConfigDialog-3.0"):AddToBlizOptions(addonName)
+		end
+		if len > maxChars then
+			truncated = clean:sub(1, lastPos) .. "..."
+		end
+	end
+	return truncated, clean
+end
 
---------------- Settings entry ---------------
--- Opened by the minimap button: newer clients use the Settings API, older ones the InterfaceOptions frame.
-function C:OpenSettings()
-	if Settings and Settings.OpenToCategory and C.settingsCategoryID then
-		Settings.OpenToCategory(C.settingsCategoryID)
+function C:FormatTimeAgo(timestamp, now)
+	now = now or GetTime()
+	local timeAgo = max(0, now - (timestamp or now))
+	if timeAgo < 60 then
+		return format(L["SecondsAgo"], floor(timeAgo))
+	elseif timeAgo < 3600 then
+		return format(L["MinutesAgo"], floor(timeAgo / 60))
+	else
+		return format(L["HoursAgo"], floor(timeAgo / 3600))
+	end
+end
+
+function C:InferReasonCategory(entry)
+	local rt = entry and entry.reasonType
+	if rt == "keyword" or rt == "lesser" then return "keyword" end
+	if rt == "repeat" then return "repeat" end
+	if rt == "aggressive" then return "aggressive" end
+	if rt then return "other" end
+	local reason = entry and entry.reason or ""
+	if reason:find("^%[关键字:") or reason:find("^%[次级:") then
+		return "keyword"
+	elseif reason:find("重复过滤", 1, true) then
+		return "repeat"
+	elseif reason:find("屏蔽玩家", 1, true) or reason:find("重复消息", 1, true) or reason:find("符号过多", 1, true) or reason:find("日志/社区链接", 1, true) then
+		return "aggressive"
+	end
+	return "other"
+end
+
+function C:GetEntryRemovableKeyword(entry)
+	if not entry or not C.db or not C.db.blackWordList then return nil end
+	local matched = entry.matchedKeywords
+	if type(matched) == "table" and #matched == 1 then
+		local k = matched[1]
+		if C.db.blackWordList[k] then return k end
+	end
+	local reason = entry.reason or ""
+	local parsed = reason:match("^%[关键字:(.-)%]$")
+	if parsed and C.db.blackWordList[parsed] then
+		return parsed
+	end
+	return nil
+end
+
+function C:GetFilteredHistory(category, search)
+	category = category or "all"
+	local q = Trim(search or ""):lower()
+	local history = C.blockedHistory or {}
+	local entries = {}
+	local counts = {all = #history, keyword = 0, ["repeat"] = 0, aggressive = 0, other = 0}
+	for i = 1, #history do
+		local entry = history[i]
+		local cat = C:InferReasonCategory(entry)
+		counts[cat] = (counts[cat] or 0) + 1
+		if category == "all" or category == cat then
+			if q == "" then
+				entries[#entries + 1] = entry
+			else
+				local _, cleanMsg = C:SanitizeAndTruncateMessage(entry.msg, 100)
+				local hay = (tostring(entry.player or "") .. " " .. tostring(entry.reason or "") .. " " .. cleanMsg):lower()
+				if hay:find(q, 1, true) then
+					entries[#entries + 1] = entry
+				end
+			end
+		end
+	end
+	return entries, counts
+end
+
+function C:FormatBlockedEntry(entry, now)
+	local timeStr = C:FormatTimeAgo(entry.time, now)
+	local displayMsg = C:SanitizeAndTruncateMessage(entry.msg, 100)
+	local classColor = entry.class and _G.RAID_CLASS_COLORS and _G.RAID_CLASS_COLORS[entry.class]
+	local color = classColor and classColor.colorStr or "ffffffff"
+	return format("|cffaaaaaa[%s]|r|cffff9900%s|r |c%s%s|r: %s", timeStr, entry.reason or "[未知]", color, entry.player or "", displayMsg)
+end
+
+function C:ClearBlockedHistory()
+	local history = C.blockedHistory
+	if not history then return end
+	for i = #history, 1, -1 do
+		history[i] = nil
+	end
+	if C.OnBlockedHistoryUpdated then
+		pcall(C.OnBlockedHistoryUpdated, C)
+	end
+end
+
+--------------- Settings Entry, Slash Command & Blizzard Launcher ---------------
+function C:OpenSettings(tabKey)
+	if C.ShowUI then
+		return C:ShowUI(tabKey)
+	end
+	if _G.Settings and _G.Settings.OpenToCategory and C.settingsCategoryID then
+		_G.Settings.OpenToCategory(C.settingsCategoryID)
 		return true
 	end
-	if InterfaceOptionsFrame_OpenToCategory and C.settingsFrame then
-		-- Older clients only select the panel on the second call
-		InterfaceOptionsFrame_OpenToCategory(C.settingsFrame)
-		InterfaceOptionsFrame_OpenToCategory(C.settingsFrame)
+	if _G.InterfaceOptionsFrame_OpenToCategory and C.settingsFrame then
+		_G.InterfaceOptionsFrame_OpenToCategory(C.settingsFrame)
+		_G.InterfaceOptionsFrame_OpenToCategory(C.settingsFrame)
 		return true
 	end
 	print(L["NoSettingsEntry"])
+	return false
 end
 
--- Called by the General option; the library owns button creation and positioning
+function C:ToggleSettings(tabKey)
+	if C.ToggleUI then
+		return C:ToggleUI(tabKey)
+	end
+	return C:OpenSettings(tabKey)
+end
+
+function C:HideSettings()
+	if C.HideUI then
+		C:HideUI()
+	end
+end
+
+-- Called by the General option; LibDBIcon owns button creation and positioning
 function C:SetMinimapButtonShown(shown)
 	C.db.minimap.hide = not shown
 	local dbicon = C.minimapIcon
@@ -672,3 +646,80 @@ function C:SetMinimapButtonShown(shown)
 		dbicon:Hide(addonName)
 	end
 end
+
+function C:HandleSlashCommand(msg)
+	local cmd = type(msg) == "string" and (msg:match("^%s*(%S*)") or ""):lower() or ""
+	if cmd == "log" or cmd == "logs" or cmd == "history" then
+		C:OpenSettings("log")
+	elseif cmd == "kw" or cmd == "keyword" or cmd == "keywords" or cmd == "blackword" then
+		C:OpenSettings("keywords")
+	elseif cmd == "loot" then
+		C:OpenSettings("loot")
+	elseif cmd == "general" then
+		C:OpenSettings("general")
+	elseif cmd == "show" or cmd == "open" then
+		C:OpenSettings()
+	elseif cmd == "hide" or cmd == "close" then
+		C:HideSettings()
+	else
+		C:ToggleSettings()
+	end
+end
+
+_G.SLASH_ENHANCEDCHATFILTER1 = "/ecf"
+if _G.SlashCmdList then
+	_G.SlashCmdList["ENHANCEDCHATFILTER"] = function(msg)
+		C:HandleSlashCommand(msg)
+	end
+end
+
+local function RegisterBlizzardLauncher()
+	if not _G.CreateFrame then return end
+	local panel = _G.CreateFrame("Frame")
+	panel.name = addonName
+
+	if panel.CreateFontString then
+		local title = panel:CreateFontString(nil, "ARTWORK", "GameFontNormalLarge")
+		if title and title.SetPoint then
+			title:SetPoint("TOPLEFT", 16, -16)
+			title:SetText(addonName .. " " .. C:GetVersion())
+		end
+		local desc = panel:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
+		if desc and desc.SetPoint then
+			desc:SetPoint("TOPLEFT", 16, -46)
+			desc:SetWidth(520)
+			if desc.SetJustifyH then desc:SetJustifyH("LEFT") end
+			desc:SetText(L["BlizLauncherDesc"])
+		end
+	end
+
+	local openBtn = _G.CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
+	if openBtn and openBtn.SetPoint then
+		openBtn:SetSize(200, 32)
+		openBtn:SetPoint("TOPLEFT", 16, -96)
+		if openBtn.SetText then openBtn:SetText(L["OpenStandaloneSettings"]) end
+		if openBtn.SetScript then
+			openBtn:SetScript("OnClick", function()
+				if _G.SettingsPanel and _G.SettingsPanel.IsShown and _G.SettingsPanel:IsShown() and _G.HideUIPanel then
+					pcall(_G.HideUIPanel, _G.SettingsPanel)
+				end
+				C:OpenSettings()
+			end)
+		end
+	end
+
+	C.settingsFrame = panel
+	if _G.Settings and _G.Settings.RegisterCanvasLayoutCategory and _G.Settings.RegisterAddOnCategory then
+		local category = _G.Settings.RegisterCanvasLayoutCategory(panel, addonName)
+		if category then
+			_G.Settings.RegisterAddOnCategory(category)
+			C.settingsCategoryID = category.GetID and category:GetID() or addonName
+		end
+	elseif _G.InterfaceOptions_AddCategory then
+		_G.InterfaceOptions_AddCategory(panel)
+	end
+end
+
+B:AddInitScript(function()
+	pcall(RegisterBlizzardLauncher)
+end)

@@ -18,7 +18,7 @@ function C:SetupMinimapButton()
 		type = "launcher",
 		icon = iconPath,
 		OnClick = function(_, button)
-			if button == "LeftButton" then C:OpenSettings() end
+			if button == "LeftButton" then C:ToggleSettings() end
 		end,
 		OnTooltipShow = function(tooltip)
 			if not tooltip then return end

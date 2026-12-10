@@ -6,17 +6,88 @@ local function test(name, f)
  print((ok and 'PASS ' or 'FAIL ') .. name .. (ok and '' or ': '..tostring(err)))
  if not ok then failures = failures + 1 end
 end
-local function setup(modern, saved, noLibs, failRegistration)
+
+local function makeMockWidget(events)
+ local function newObject(kind, name)
+  local o = {
+   _kind = kind, _name = name, _shown = true, _text = '', _val = 0,
+   _scripts = {}, _focus = false, _level = 1, _height = 462, _width = 562,
+  }
+  function o:RegisterEvent(e) events[e] = self end
+  function o:SetScript(ev, cb) self._scripts[ev] = cb; if ev == 'OnEvent' then self.cb = cb end end
+  function o:GetScript(ev) return self._scripts[ev] end
+  function o:SetSize(w, h) self._width, self._height = w, h end
+  function o:SetWidth(w) self._width = w end
+  function o:SetHeight(h) self._height = h end
+  function o:GetHeight() return self._height end
+  function o:GetWidth() return self._width end
+  function o:SetPoint() end
+  function o:SetAllPoints() end
+  function o:Show() self._shown = true end
+  function o:Hide() self._shown = false end
+  function o:IsShown() return self._shown end
+  function o:EnableMouse() end
+  function o:EnableMouseWheel() end
+  function o:SetMovable() end
+  function o:SetClampedToScreen() end
+  function o:SetFrameStrata() end
+  function o:SetFrameLevel(l) self._level = l end
+  function o:GetFrameLevel() return self._level end
+  function o:RegisterForDrag() end
+  function o:StartMoving() end
+  function o:StopMovingOrSizing() end
+  function o:SetAutoFocus() end
+  function o:SetFontObject() end
+  function o:SetTextInsets() end
+  function o:SetTextColor() end
+  function o:SetJustifyH() end
+  function o:SetWordWrap() end
+  function o:SetMultiLine() end
+  function o:SetText(t) self._text = t or '' end
+  function o:GetText() return self._text end
+  function o:SetFocus() self._focus = true end
+  function o:ClearFocus() self._focus = false end
+  function o:HasFocus() return self._focus end
+  function o:HighlightText() end
+  function o:SetColorTexture() end
+  function o:SetTexture() end
+  function o:SetVertexColor() end
+  function o:SetTexCoord() end
+  function o:SetAlpha() end
+  function o:SetOrientation() end
+  function o:SetMinMaxValues(a, b) self._min, self._max = a, b end
+  function o:SetValueStep() end
+  function o:SetObeyStepOnDrag() end
+  function o:SetValue(v) self._val = v end
+  function o:GetValue() return self._val end
+  function o:SetThumbTexture() end
+  function o:SetScrollChild(c) self._child = c end
+  function o:SetVerticalScroll(v) self._scroll = v end
+  function o:GetVerticalScroll() return self._scroll or 0 end
+  function o:GetVerticalScrollRange() return 100 end
+  function o:CreateTexture() return newObject('Texture') end
+  function o:CreateFontString() return newObject('FontString') end
+  return o
+ end
+ return newObject
+end
+
+local function setup(modern, saved, noLibs, failRegistration, withUI)
  local env = setmetatable({}, {__index = _G})
  env._G = env
  env.format, env.max, env.min, env.tremove = string.format, math.max, math.min, table.remove
  local events, filters, timers, output = {}, {}, {}, {}
- env.CreateFrame = function()
-  local f = {}
-  function f:RegisterEvent(e) events[e] = self end
-  function f:SetScript(_, cb) self.cb = cb end
-  return f
- end
+ local newObject = makeMockWidget(events)
+ env.CreateFrame = function(kind, name) return newObject(kind, name) end
+ env.UIParent = newObject('Frame', 'UIParent')
+ env.UISpecialFrames = {}
+ env.SlashCmdList = {}
+ env.GameTooltip = {
+  SetOwner = function() end, SetText = function() end, AddLine = function() end,
+  SetHyperlink = function() end, Show = function() end, Hide = function() end,
+ }
+ env.hooksecurefunc = function() end
+ env.ChatEdit_InsertLink = function() end
  env.GetTime = function() return 100 end
  env.GetUnitName = function() return 'Self' end
  env.GetRealmName = function() return 'Realm' end
@@ -31,11 +102,18 @@ local function setup(modern, saved, noLibs, failRegistration)
  env.IsGuildMember = function(g) return g == 'Player-guild' end
  env.IsGUIDInGroup = function(g) return g == 'Player-group' end
  env.C_Timer = {After = function(_, f) timers[#timers+1] = f end}
- env.C_Item = {GetItemInfo = function() end, GetItemQualityByID = function() end}
+ env.C_Item = {
+  GetItemInfo = function(id) if id == 12345 then return 'Sword', '|cff0070dd|Hitem:12345|h[Sword]|h|r' end end,
+  GetItemQualityByID = function() end,
+  GetItemIconByID = function() return 135328 end,
+ }
  env.GetItemInfo = env.C_Item.GetItemInfo
  if modern then env.GetItemInfo = false end
- env.C_CurrencyInfo = {GetCurrencyLink = function(id) return 'currency:'..id end}
- env.C_AddOns = {GetAddOnMetadata = function() return '2026.11.18' end}
+ env.C_CurrencyInfo = {
+  GetCurrencyLink = function(id) if id == 7 or id == 999 then return '|cffffffff|Hcurrency:'..id..'|h[Currency]|h|r' end end,
+  GetCurrencyInfo = function() return {iconFileID = 133784} end,
+ }
+ env.C_AddOns = {GetAddOnMetadata = function() return '2026.12.10' end}
  env.C_CVar = {GetCVar = function() return '1' end, SetCVar = function(_, v) env.toast = v end}
  env.SetCVar = env.C_CVar.SetCVar
  env.GetAchievementLink = function(id) return '|Hachievement:'..id..'|h[Achievement]|h' end
@@ -56,7 +134,6 @@ local function setup(modern, saved, noLibs, failRegistration)
  env.issecretvalue = function(v) return type(v)=='table' and v.secret == true end
  env.DeclineGroup = function() env.declined = true end
  env.StaticPopup_Hide = function() end
- local options
  local dbicon = {registered = {}, shown = {}, registerCount = 0}
  function dbicon:IsRegistered(n) return self.registered[n] ~= nil end
  function dbicon:Register(n, obj, db)
@@ -69,21 +146,27 @@ local function setup(modern, saved, noLibs, failRegistration)
  env.dbicon = dbicon
  local ldb = {}
  function ldb:NewDataObject(name, obj) env.broker, env.brokerName = obj, name return obj end
- local aceConfig = {
-  RegisterOptionsTable = function(_, _, o) options = o end,
-  AddToBlizOptions = function(_, appName) return {name = appName}, appName end,
-  NotifyChange = function() end,
- }
  env.LibStub = function(major)
   if noLibs and (major == 'LibDataBroker-1.1' or major == 'LibDBIcon-1.0') then return nil end
   if major == 'LibDataBroker-1.1' then return ldb end
   if major == 'LibDBIcon-1.0' then return dbicon end
-  return aceConfig
+  return nil
  end
- env.Settings = {OpenToCategory = function(id) env.openedCategory = id end}
+ env.Settings = {
+  RegisterCanvasLayoutCategory = function(panel, name)
+   env.registeredBlizPanel = panel
+   return {GetID = function() return name end}
+  end,
+  RegisterAddOnCategory = function(cat) env.registeredCategory = cat end,
+  OpenToCategory = function(id) env.openedCategory = id end,
+ }
  env.ecfDB = saved
  local ns = {}
- for _,file in ipairs({'init.lua','Locales/zhCN.lua','config.lua','minimap.lua','filters.lua'}) do
+ local files = {'init.lua','Locales/zhCN.lua','config.lua'}
+ if withUI ~= false then files[#files+1] = 'ui.lua' end
+ files[#files+1] = 'minimap.lua'
+ files[#files+1] = 'filters.lua'
+ for _,file in ipairs(files) do
   local f = assert(io.open(file,'rb')); local src=f:read('*a'); f:close()
   local chunk = assert(loadstring((src:gsub('^\239\187\191','')), '@'..file)); setfenv(chunk,env); chunk('EnhancedChatFilter',ns)
  end
@@ -92,80 +175,72 @@ local function setup(modern, saved, noLibs, failRegistration)
  local function chat(e,msg,id,guid,player)
   return filters[e]({},e,msg,player or 'Other','Common','', '', '',0,0,'',0,id,guid or 'Player-other',0)
  end
- return ns[3],options,chat,env,timers,output,fire
+ return ns[3],chat,env,timers,output,fire
 end
-test('namespaced item API',function() local _,o=setup(true); o.args.lootFilter.args.itemFilterList.values() end)
-test('uncached loot passes',function() local _,_,chat=setup(); assert(not chat('CHAT_MSG_LOOT','|Hitem:123|h[item]|h',1)) end)
-test('achievement GUID and merge',function() local _,_,chat,_,timers,out=setup(); assert(chat('CHAT_MSG_ACHIEVEMENT','|Hachievement:123|h[ach]|h',1)); assert(#timers==1); timers[1](); assert(#out==1) end)
-test('first line zero filters and counts once',function() local c,_,chat=setup(); c.db.blackWordList.SPAM={}; assert(chat('CHAT_MSG_CHANNEL','spam',0)); assert(chat('CHAT_MSG_CHANNEL','spam',0)); assert(#c.blockedHistory==1) end)
-test('friend keyword exemption',function() local c,_,chat=setup(); c.db.blackWordList.SPAM={}; assert(not chat('CHAT_MSG_CHANNEL','spam',1,'Player-friend')) end)
-test('secret chat passes without processing',function() local c,_,chat=setup(); assert(not chat('CHAT_MSG_CHANNEL',{secret=true},1)); assert(#c.blockedHistory==0) end)
-test('invalid import does not throw',function() local c,o=setup(); c.UI.stringIO='broken'; o.args.blackListTab.args.import.func() end)
-test('export import roundtrip',function() local c,o=setup(); local b=o.args.blackListTab.args; b.batchAdd.set(nil,'alpha, beta'); b.export.func(); c.db.blackWordList={}; b.import.func(); assert(c.db.blackWordList.ALPHA and c.db.blackWordList.BETA) end)
-test('history UTF8 boundary',function() local c,o=setup(); c.blockedHistory[1]={msg=string.rep('中',101),player='Other',time=99}; local s=o.args.blockedContent.args.blockedList.name(); assert(s:sub(-303)==string.rep('中',100)..'...') end)
-test('short Chinese history stays whole',function() local c,o=setup(); c.blockedHistory[1]={msg=string.rep('中',40),player='Other',time=99}; local s=o.args.blockedContent.args.blockedList.name(); assert(s:sub(-120)==string.rep('中',40)) end)
-test('community toggle applies immediately',function() local _,o,_,env=setup(); o.set({'enableCommunity'},true); assert(env.toast==0) end)
-test('stranger invite and friend exemption',function() local c,_,_,env,_,_,fire=setup(); c.db.enableInvite=true; fire('PARTY_INVITE_REQUEST','Friend',false,false,false,true,false,'Player-friend'); assert(not env.declined); fire('PARTY_INVITE_REQUEST','Other',false,false,false,true,false,'Player-other'); assert(env.declined) end)
-test('invalid saved Lua pattern cannot break chat',function() local c,_,chat=setup(); c.db.blackWordList['[']={regex=true}; assert(not chat('CHAT_MSG_CHANNEL','hello',1)) end)
-test('invalid new Lua pattern rejected',function() local c,o=setup(); c.UI.regexToggle=true; o.args.blackListTab.args.blackword.set(nil,'['); assert(not c.db.blackWordList['[']) end)
-test('achievement missing player data keeps original',function() local _,_,chat,env,timers,out=setup()
+
+-- Core filter & persistence tests
+test('namespaced item API',function() local c=setup(true); local list=c:GetLootEntries('ITEMS'); assert(#list==2) end)
+test('uncached loot passes',function() local _,chat=setup(); assert(not chat('CHAT_MSG_LOOT','|Hitem:123|h[item]|h',1)) end)
+test('achievement GUID and merge',function() local _,chat,_,timers,out=setup(); assert(chat('CHAT_MSG_ACHIEVEMENT','|Hachievement:123|h[ach]|h',1)); assert(#timers==1); timers[1](); assert(#out==1) end)
+test('first line zero filters and counts once',function() local c,chat=setup(); c.db.blackWordList.SPAM={}; assert(chat('CHAT_MSG_CHANNEL','spam',0)); assert(chat('CHAT_MSG_CHANNEL','spam',0)); assert(#c.blockedHistory==1) end)
+test('friend keyword exemption',function() local c,chat=setup(); c.db.blackWordList.SPAM={}; assert(not chat('CHAT_MSG_CHANNEL','spam',1,'Player-friend')) end)
+test('secret chat passes without processing',function() local c,chat=setup(); assert(not chat('CHAT_MSG_CHANNEL',{secret=true},1)); assert(#c.blockedHistory==0) end)
+test('invalid import does not throw',function() local c=setup(); local ok=c:ImportBlackWords('broken'); assert(not ok) end)
+test('export import roundtrip',function() local c=setup(); c:BatchAddBlackWords('alpha, beta',false,false); local s=c:ExportBlackWords(); c:ClearBlackWords(); local ok,added=c:ImportBlackWords(s); assert(ok and added==2 and c.db.blackWordList.ALPHA and c.db.blackWordList.BETA) end)
+test('history UTF8 boundary',function() local c=setup(); local s=c:FormatBlockedEntry({msg=string.rep('中',101),player='Other',time=99},100); assert(s:sub(-303)==string.rep('中',100)..'...') end)
+test('short Chinese history stays whole',function() local c=setup(); local s=c:FormatBlockedEntry({msg=string.rep('中',40),player='Other',time=99},100); assert(s:sub(-120)==string.rep('中',40)) end)
+test('community toggle applies immediately',function() local c,_,env=setup(); c:SetSetting('enableCommunity',true); assert(env.toast==0) end)
+test('stranger invite and friend exemption',function() local c,_,env,_,_,fire=setup(); c.db.enableInvite=true; fire('PARTY_INVITE_REQUEST','Friend',false,false,false,true,false,'Player-friend'); assert(not env.declined); fire('PARTY_INVITE_REQUEST','Other',false,false,false,true,false,'Player-other'); assert(env.declined) end)
+test('invalid saved Lua pattern cannot break chat',function() local c,chat=setup(); c.db.blackWordList['[']={regex=true}; assert(not chat('CHAT_MSG_CHANNEL','hello',1)) end)
+test('invalid new Lua pattern rejected',function() local c=setup(); local ok=c:AddBlackWord('[',true,false); assert(not ok and not c.db.blackWordList['[']) end)
+test('achievement missing player data keeps original',function() local _,chat,env,timers,out=setup()
  env.missingPlayer=true
  local msg='|Hachievement:123|h[ach]|h'; assert(chat('CHAT_MSG_ACHIEVEMENT',msg,1)); timers[1](); assert(out[1]==msg)
 end)
-test('different events do not reuse filter result',function() local c,_,chat=setup(); c.db.blackWordList.SPAM={}; assert(chat('CHAT_MSG_CHANNEL','spam',1)); assert(not chat('CHAT_MSG_SAY','hello',1)) end)
-test('self messages exempt',function() local c,_,chat=setup(); c.db.blackWordList.SPAM={}; assert(not chat('CHAT_MSG_CHANNEL','spam',1,nil,'Self')) end)
-test('guild aggressive exemption',function() local c,_,chat=setup(); c.db.enableAggressive=true; assert(not chat('CHAT_MSG_CHANNEL','|Hjournal:1|h[Test]|h',1,'Player-guild')) end)
-test('group aggressive exemption',function() local c,_,chat=setup(); c.db.enableAggressive=true; assert(not chat('CHAT_MSG_CHANNEL','|Hjournal:1|h[Test]|h',1,'Player-group')) end)
-test('repeat filter',function() local _,_,chat=setup(); assert(not chat('CHAT_MSG_SAY','hello',1)); assert(chat('CHAT_MSG_SAY','hello',2)) end)
-test('lesser keyword threshold',function() local c,_,chat=setup(); c.db.blackWordList={ONE={lesser=true},TWO={lesser=true}}; c.db.lesserBlackWordThreshold=2; assert(chat('CHAT_MSG_SAY','one two',1)) end)
-test('DND message filter',function() local _,_,chat=setup(); assert(chat('CHAT_MSG_DND','busy',1)) end)
-test('language toggle',function() local c,_,chat=setup(); c.db.enableLanguage=true; assert(not chat('CHAT_MSG_SAY','hello',1)); c.db.enableLanguage=false; assert(not chat('CHAT_MSG_SAY','different',2)) end)
-test('raid alert filter',function() local c,_,chat=setup(); c.db.addonRAF=true; assert(chat('CHAT_MSG_PARTY','**warning**',1)) end)
-test('quest report filter',function() local c,_,chat=setup(); c.db.addonQRF=true; assert(chat('CHAT_MSG_PARTY','任务进度: 1/3',1)) end)
-test('monster repeat and multiple windows',function() local c,_,chat=setup(); c.db.enableMSF=true; assert(not chat('CHAT_MSG_MONSTER_SAY','roar',1)); assert(not chat('CHAT_MSG_MONSTER_SAY','roar',1)); assert(chat('CHAT_MSG_MONSTER_SAY','roar',2)) end)
-test('system spell filter',function() local _,_,chat=setup(); assert(chat('CHAT_MSG_SYSTEM','ERR_LEARN_SPELL_STest',1)) end)
-test('explicit loot and currency filters',function() local c,_,chat=setup(); c.db.lootItemFilterList[123]=true; c.db.lootCurrencyFilterList[7]=true; assert(chat('CHAT_MSG_LOOT','|Hitem:123|h[item]|h',1)); assert(chat('CHAT_MSG_CURRENCY','|Hcurrency:7|h[cur]|h',2)) end)
-test('missing item info retains saved filter',function() local c,_,_,_,_,_,fire=setup(); fire('GET_ITEM_INFO_RECEIVED',71096,false); assert(c.db.lootItemFilterList[71096]) end)
-test('history capped and clear works',function() local c,o,chat=setup(); c.db.blackWordList.SPAM={}; for i=1,501 do chat('CHAT_MSG_CHANNEL','spam',i) end; assert(#c.blockedHistory==500); o.args.blockedContent.args.clear.func(); assert(#c.blockedHistory==0) end)
-test('logout retains filter history',function() local c,_,chat,env,_,_,fire=setup(); c.db.blackWordList.SPAM={}; chat('CHAT_MSG_CHANNEL','spam',1); fire('PLAYER_LOGOUT'); assert(env.ecfDB==c.db); assert(c.db.blockedPlayers.Realm.Other==1) end)
-test('all chat paths pass secret text',function() local _,_,chat=setup(); for _,e in ipairs({'CHAT_MSG_MONSTER_SAY','CHAT_MSG_SYSTEM','CHAT_MSG_ACHIEVEMENT','CHAT_MSG_LOOT','CHAT_MSG_CURRENCY'}) do assert(not chat(e,{secret=true},1)) end end)
-test('secret sender and GUID pass',function() local c,_,chat=setup(); c.db.blackWordList.SPAM={}; assert(not chat('CHAT_MSG_CHANNEL','spam',1,nil,{secret=true})); assert(not chat('CHAT_MSG_CHANNEL','spam',2,{secret=true})); assert(#c.blockedHistory==0) end)
-test('guild achievement takes priority and duplicates merge',function() local _,_,chat,_,timers,out=setup(); local msg='|Hachievement:123|h[ach]|h'; chat('CHAT_MSG_ACHIEVEMENT',msg,1); chat('CHAT_MSG_GUILD_ACHIEVEMENT',msg,2); chat('CHAT_MSG_GUILD_ACHIEVEMENT',msg,2); assert(#timers==1); timers[1](); assert(#out==1) end)
+test('different events do not reuse filter result',function() local c,chat=setup(); c.db.blackWordList.SPAM={}; assert(chat('CHAT_MSG_CHANNEL','spam',1)); assert(not chat('CHAT_MSG_SAY','hello',1)) end)
+test('self messages exempt',function() local c,chat=setup(); c.db.blackWordList.SPAM={}; assert(not chat('CHAT_MSG_CHANNEL','spam',1,nil,'Self')) end)
+test('guild aggressive exemption',function() local c,chat=setup(); c.db.enableAggressive=true; assert(not chat('CHAT_MSG_CHANNEL','|Hjournal:1|h[Test]|h',1,'Player-guild')) end)
+test('group aggressive exemption',function() local c,chat=setup(); c.db.enableAggressive=true; assert(not chat('CHAT_MSG_CHANNEL','|Hjournal:1|h[Test]|h',1,'Player-group')) end)
+test('repeat filter',function() local _,chat=setup(); assert(not chat('CHAT_MSG_SAY','hello',1)); assert(chat('CHAT_MSG_SAY','hello',2)) end)
+test('lesser keyword threshold',function() local c,chat=setup(); c.db.blackWordList={ONE={lesser=true},TWO={lesser=true}}; c.db.lesserBlackWordThreshold=2; assert(chat('CHAT_MSG_SAY','one two',1)) end)
+test('DND message filter',function() local _,chat=setup(); assert(chat('CHAT_MSG_DND','busy',1)) end)
+test('language toggle',function() local c,chat=setup(); c.db.enableLanguage=true; assert(not chat('CHAT_MSG_SAY','hello',1)); c.db.enableLanguage=false; assert(not chat('CHAT_MSG_SAY','different',2)) end)
+test('raid alert filter',function() local c,chat=setup(); c.db.addonRAF=true; assert(chat('CHAT_MSG_PARTY','**warning**',1)) end)
+test('quest report filter',function() local c,chat=setup(); c.db.addonQRF=true; assert(chat('CHAT_MSG_PARTY','任务进度: 1/3',1)) end)
+test('monster repeat and multiple windows',function() local c,chat=setup(); c.db.enableMSF=true; assert(not chat('CHAT_MSG_MONSTER_SAY','roar',1)); assert(not chat('CHAT_MSG_MONSTER_SAY','roar',1)); assert(chat('CHAT_MSG_MONSTER_SAY','roar',2)) end)
+test('system spell filter',function() local _,chat=setup(); assert(chat('CHAT_MSG_SYSTEM','ERR_LEARN_SPELL_STest',1)) end)
+test('explicit loot and currency filters',function() local c,chat=setup(); c.db.lootItemFilterList[123]=true; c.db.lootCurrencyFilterList[7]=true; assert(chat('CHAT_MSG_LOOT','|Hitem:123|h[item]|h',1)); assert(chat('CHAT_MSG_CURRENCY','|Hcurrency:7|h[cur]|h',2)) end)
+test('missing item info retains saved filter',function() local c,_,_,_,_,fire=setup(); fire('GET_ITEM_INFO_RECEIVED',71096,false); assert(c.db.lootItemFilterList[71096]) end)
+test('history capped at 500 and clear works',function() local c,chat=setup(); c.db.blackWordList.SPAM={}; for i=1,501 do chat('CHAT_MSG_CHANNEL','spam',i) end; assert(#c.blockedHistory==500); local all=c:GetFilteredHistory('all',''); assert(#all==500); c:ClearBlockedHistory(); assert(#c.blockedHistory==0) end)
+test('logout retains filter history',function() local c,chat,env,_,_,fire=setup(); c.db.blackWordList.SPAM={}; chat('CHAT_MSG_CHANNEL','spam',1); fire('PLAYER_LOGOUT'); assert(env.ecfDB==c.db); assert(c.db.blockedPlayers.Realm.Other==1) end)
+test('all chat paths pass secret text',function() local _,chat=setup(); for _,e in ipairs({'CHAT_MSG_MONSTER_SAY','CHAT_MSG_SYSTEM','CHAT_MSG_ACHIEVEMENT','CHAT_MSG_LOOT','CHAT_MSG_CURRENCY'}) do assert(not chat(e,{secret=true},1)) end end)
+test('secret sender and GUID pass',function() local c,chat=setup(); c.db.blackWordList.SPAM={}; assert(not chat('CHAT_MSG_CHANNEL','spam',1,nil,{secret=true})); assert(not chat('CHAT_MSG_CHANNEL','spam',2,{secret=true})); assert(#c.blockedHistory==0) end)
+test('guild achievement takes priority and duplicates merge',function() local _,chat,_,timers,out=setup(); local msg='|Hachievement:123|h[ach]|h'; chat('CHAT_MSG_ACHIEVEMENT',msg,1); chat('CHAT_MSG_GUILD_ACHIEVEMENT',msg,2); chat('CHAT_MSG_GUILD_ACHIEVEMENT',msg,2); assert(#timers==1); timers[1](); assert(#out==1) end)
 test('history strips named epic color',function()
- local c,o=setup()
- c.blockedHistory[1]={msg='before |cnIQ4:|Hitem:123|h[Weapon]|h|r after',player='Other',time=99}
- local text=o.args.blockedContent.args.blockedList.name()
+ local c=setup()
+ local text=c:FormatBlockedEntry({msg='before |cnIQ4:|Hitem:123|h[Weapon]|h|r after',player='Other',time=99},100)
  assert(text:match(': (.*)$')=='before [Weapon] after')
 end)
 test('history strips mixed nested colors',function()
- local c,o=setup()
- c.blockedHistory[1]={msg='|cffa335ee紫色|r |cnWHITE_FONT_COLOR:外层|cnIQ4:武器|r正文|r',player='Other',time=99}
- local text=o.args.blockedContent.args.blockedList.name()
+ local c=setup()
+ local text=c:FormatBlockedEntry({msg='|cffa335ee紫色|r |cnWHITE_FONT_COLOR:外层|cnIQ4:武器|r正文|r',player='Other',time=99},100)
  assert(text:match(': (.*)$')=='紫色 外层武器正文')
 end)
 test('history truncates visible Chinese after color cleanup',function()
- local c,o=setup()
- c.blockedHistory[1]={msg=string.rep('中',98)..'|cnIQ4:|Hitem:123|h紫剑|h|r后续',player='Other',time=99}
- local text=o.args.blockedContent.args.blockedList.name()
+ local c=setup()
+ local text=c:FormatBlockedEntry({msg=string.rep('中',98)..'|cnIQ4:|Hitem:123|h紫剑|h|r后续',player='Other',time=99},100)
  assert(text:match(': (.*)$')==string.rep('中',98)..'紫剑...')
 end)
 test('blocked player uses class color and resets before text',function()
- local c,o,chat,env=setup(); env.RAID_CLASS_COLORS.WARRIOR.colorStr='ffc79c6e'
+ local c,chat,env=setup(); env.RAID_CLASS_COLORS.WARRIOR.colorStr='ffc79c6e'
  c.db.blackWordList.SPAM={}; chat('CHAT_MSG_CHANNEL','spam',1)
- assert(o.args.blockedContent.args.blockedList.name():find('|cffc79c6eOther|r: spam',1,true))
+ assert(c:FormatBlockedEntry(c.blockedHistory[1],100):find('|cffc79c6eOther|r: spam',1,true))
 end)
 test('unknown class and older history use white',function()
- local c,o,chat,env=setup(); env.missingPlayer=true
+ local c,chat,env=setup(); env.missingPlayer=true
  c.db.blackWordList.SPAM={}; chat('CHAT_MSG_CHANNEL','spam',1)
- assert(o.args.blockedContent.args.blockedList.name():find('|cffffffffOther|r: spam',1,true))
- c.blockedHistory[1]={msg='old',player='Other',time=99}
- assert(o.args.blockedContent.args.blockedList.name():find('|cffffffffOther|r: old',1,true))
-end)
-test('advanced toggle reveals keyword controls',function()
- local _,o=setup(); local b=o.args.blackListTab.args
- for _,k in ipairs({'lesserBlackWordList','regexToggle','lesserToggle','lesserBlackWordThreshold'}) do assert(b[k].hidden()) end
- o.set({'advancedConfig'},true)
- for _,k in ipairs({'lesserBlackWordList','regexToggle','lesserToggle','lesserBlackWordThreshold'}) do assert(not b[k].hidden()) end
+ assert(c:FormatBlockedEntry(c.blockedHistory[1],100):find('|cffffffffOther|r: spam',1,true))
+ assert(c:FormatBlockedEntry({msg='old',player='Other',time=99},100):find('|cffffffffOther|r: old',1,true))
 end)
 test('legacy config gains minimap defaults', function()
  local c = setup(false, {enableDND = false, blackWordList = {SPAM = {}}})
@@ -187,56 +262,161 @@ test('unknown saved fields dropped without touching filters', function()
  assert(c.db.blackWordList.SPAM)
 end)
 test('minimap button registers once', function()
- local c, _, _, env = setup()
+ local c, _, env = setup()
  assert(env.dbicon.registerCount == 1)
  assert(env.dbicon.registered.EnhancedChatFilter.db == c.db.minimap)
  c:SetupMinimapButton()
  c:SetupMinimapButton()
  assert(env.dbicon.registerCount == 1)
 end)
-test('left click opens addon settings', function()
- local _, _, _, env = setup()
+test('left click toggles standalone UI', function()
+ local _, _, env = setup()
  env.broker.OnClick(env.broker, 'LeftButton')
- assert(env.openedCategory == 'EnhancedChatFilter')
+ assert(env.UISpecialFrames[1] == 'EnhancedChatFilterFrame')
 end)
 test('non-left click does not open settings', function()
- local _, _, _, env = setup()
+ local _, _, env = setup()
  env.broker.OnClick(env.broker, 'RightButton')
- assert(env.openedCategory == nil)
+ assert(#env.UISpecialFrames == 0)
 end)
-test('settings fallback uses interface options frame', function()
- local _, _, _, env = setup()
- env.Settings = nil
- local opened
- env.InterfaceOptionsFrame_OpenToCategory = function(frame) opened = frame end
- env.broker.OnClick(env.broker, 'LeftButton')
- assert(opened and opened.name == 'EnhancedChatFilter')
+test('settings fallback uses blizzard options when UI unavailable', function()
+ local c, _, env = setup(false, nil, false, false, false)
+ c:OpenSettings()
+ assert(env.openedCategory == 'EnhancedChatFilter')
 end)
 test('minimap toggle hides and shows button', function()
- local c, o, _, env = setup(); local t = o.args.General.args.minimapButton
- assert(t.get() == true)
- t.set(nil, false)
+ local c, _, env = setup()
+ assert(c:GetSetting('minimapButton') == true)
+ c:SetSetting('minimapButton', false)
  assert(c.db.minimap.hide == true and env.dbicon.shown.EnhancedChatFilter == false)
- t.set(nil, true)
+ c:SetSetting('minimapButton', true)
  assert(c.db.minimap.hide == false and env.dbicon.shown.EnhancedChatFilter == true)
 end)
 test('hidden state is honoured on login', function()
- local c, o, _, env = setup(false, {minimap = {hide = true, minimapPos = 90}})
+ local c, _, env = setup(false, {minimap = {hide = true, minimapPos = 90}})
  assert(c.db.minimap.hide == true)
  assert(env.dbicon.registered.EnhancedChatFilter.db.hide == true)
- assert(o.args.General.args.minimapButton.get() == false)
+ assert(c:GetSetting('minimapButton') == false)
 end)
 test('missing libraries skip button but keep filtering', function()
- local c, _, chat, env = setup(false, nil, true)
+ local c, chat, env = setup(false, nil, true)
  assert(env.broker == nil)
  c.db.blackWordList.SPAM = {}
  assert(chat('CHAT_MSG_CHANNEL', 'spam', 1))
 end)
 test('minimap registration failure does not stop chat filtering', function()
- local c, _, chat = setup(false, nil, false, true)
+ local c, chat = setup(false, nil, false, true)
  assert(c.minimapIcon == nil)
  c.db.blackWordList.SPAM = {}
  assert(chat('CHAT_MSG_CHANNEL', 'spam', 1))
 end)
+
+-- New UI & config feature tests
+test('slash command /ecf registered and routes tabs', function()
+ local _, _, env = setup()
+ assert(env.SLASH_ENHANCEDCHATFILTER1 == '/ecf')
+ assert(type(env.SlashCmdList.ENHANCEDCHATFILTER) == 'function')
+ env.SlashCmdList.ENHANCEDCHATFILTER('log')
+ assert(env.UISpecialFrames[1] == 'EnhancedChatFilterFrame')
+ env.SlashCmdList.ENHANCEDCHATFILTER('kw')
+ env.SlashCmdList.ENHANCEDCHATFILTER('loot')
+ env.SlashCmdList.ENHANCEDCHATFILTER('hide')
+end)
+test('batch add supports Chinese comma, semicolon, newline and preserves comma in regex', function()
+ local c = setup()
+ local added, failed = c:BatchAddBlackWords('代练，金币; WTS\n带本；团本', false, false)
+ assert(added == 5 and #failed == 0)
+ assert(c.db.blackWordList['代练'] and c.db.blackWordList['金币'] and c.db.blackWordList['WTS'] and c.db.blackWordList['带本'] and c.db.blackWordList['团本'])
+ local rAdded = c:BatchAddBlackWords('%d+,%d+\nfoo%d+', true, false)
+ assert(rAdded == 2 and c.db.blackWordList['%d+,%d+'] and c.db.blackWordList['foo%d+'])
+end)
+test('keyword filter and search counts', function()
+ local c = setup()
+ c:AddBlackWord('alpha', false, false)
+ c:AddBlackWord('beta', false, true)
+ c:AddBlackWord('gamma%d+', true, false)
+ local all, counts = c:GetBlackWordEntries('all', '')
+ assert(#all == 3 and counts.normal == 1 and counts.lesser == 1 and counts.regex == 1)
+ local lesser = c:GetBlackWordEntries('lesser', '')
+ assert(#lesser == 1 and lesser[1].key == 'BETA')
+ local searched = c:GetBlackWordEntries('all', 'alp')
+ assert(#searched == 1 and searched[1].key == 'ALPHA')
+end)
+test('rule tester previews accurately without side effects', function()
+ local c = setup()
+ c:AddBlackWord('代练', false, false)
+ c:AddBlackWord('包团', false, true)
+ c:AddBlackWord('躺尸', false, true)
+ c:SetSetting('lesserBlackWordThreshold', 2)
+ local r1 = c:TestMessage('纯手工代练速刷')
+ assert(r1.blocked and r1.reasonType == 'keyword' and r1.matchedKeywords[1] == '代练')
+ local r2 = c:TestMessage('今天包团吗')
+ assert(not r2.blocked and r2.matchedKeywords and #r2.matchedKeywords == 1)
+ local r3 = c:TestMessage('包团躺尸一条龙')
+ assert(r3.blocked and r3.reasonType == 'lesser')
+ local r4 = c:TestMessage('正常组队打本')
+ assert(not r4.blocked)
+ assert(#c.blockedHistory == 0)
+end)
+test('loot input parses IDs and hyperlinks across types', function()
+ local c = setup()
+ local t1, id1 = c:ParseLootInput('|cff0070dd|Hitem:12345|h[Sword]|h|r', 'CURRENCY')
+ assert(t1 == 'ITEMS' and id1 == 12345)
+ local t2, id2 = c:ParseLootInput('|cffffffff|Hcurrency:999|h[Currency]|h|r', 'ITEMS')
+ assert(t2 == 'CURRENCY' and id2 == 999)
+ local t3, id3 = c:ParseLootInput(' 71096 ', 'ITEMS')
+ assert(t3 == 'ITEMS' and id3 == 71096)
+ local badT = c:ParseLootInput('not-an-id', 'ITEMS')
+ assert(badT == nil)
+ local ok, status = c:AddLootFilter('|cff0070dd|Hitem:12345|h[Sword]|h|r', 'CURRENCY')
+ assert(ok and status == 'added' and c.db.lootItemFilterList[12345])
+end)
+test('blocked history metadata, category filtering, and false-positive keyword removal', function()
+ local c, chat = setup()
+ c:AddBlackWord('代练', false, false)
+ chat('CHAT_MSG_CHANNEL', '专业代练', 1)
+ chat('CHAT_MSG_SAY', 'hello world', 2)
+ chat('CHAT_MSG_SAY', 'hello world', 3)
+ local kwEntries, counts = c:GetFilteredHistory('keyword', '')
+ assert(counts.all == 2 and counts.keyword == 1 and counts['repeat'] == 1)
+ assert(#kwEntries == 1 and kwEntries[1].reasonType == 'keyword')
+ local removable = c:GetEntryRemovableKeyword(kwEntries[1])
+ assert(removable == '代练')
+ assert(c:RemoveBlackWord(removable))
+ assert(c:GetEntryRemovableKeyword(kwEntries[1]) == nil)
+end)
+test('UI live refresh hook throttles cleanly when open', function()
+ local c, chat, _, timers = setup()
+ assert(c:ShowUI('log'))
+ c:AddBlackWord('SPAM', false, false)
+ chat('CHAT_MSG_CHANNEL', 'spam 1', 1)
+ chat('CHAT_MSG_CHANNEL', 'spam 2', 2)
+ assert(#timers == 1)
+ timers[1]()
+ c:HideUI()
+end)
+test('all locale keys exist in both zhCN and zhTW', function()
+ local function loadLocale(path, loc)
+  local env = setmetatable({GetLocale = function() return loc end}, {__index = _G})
+  local ns = {{}, {}, {}}
+  local f = assert(io.open(path, 'rb')); local src = f:read('*a'); f:close()
+  local chunk = assert(loadstring((src:gsub('^\239\187\191', '')), '@' .. path))
+  setfenv(chunk, env)
+  chunk('EnhancedChatFilter', ns)
+  return ns[2]
+ end
+ local zhCN = loadLocale('Locales/zhCN.lua', 'zhCN')
+ local zhTW = loadLocale('Locales/zhTW.lua', 'zhTW')
+ local missing = {}
+ for _, file in ipairs({'config.lua', 'ui.lua', 'minimap.lua', 'filters.lua'}) do
+  local f = assert(io.open(file, 'rb')); local src = f:read('*a'); f:close()
+  for key in src:gmatch('L%["([^"]+)"%]') do
+   if not zhCN[key] then missing[#missing+1] = 'zhCN:' .. key end
+   if not zhTW[key] then missing[#missing+1] = 'zhTW:' .. key end
+  end
+ end
+ assert(#missing == 0, 'Missing locale keys: ' .. table.concat(missing, ', '))
+end)
+
 print(string.format('%d/%d passed',total-failures,total))
 assert(failures==0,'regression failures')

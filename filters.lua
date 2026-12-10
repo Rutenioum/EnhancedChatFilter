@@ -152,11 +152,7 @@ local availableLanguages = {
 local chatLines = {}
 local chatEvents = {["CHAT_MSG_WHISPER"] = 1, ["CHAT_MSG_SAY"] = 2, ["CHAT_MSG_YELL"] = 2, ["CHAT_MSG_EMOTE"] = 2, ["CHAT_MSG_TEXT_EMOTE"] = 2, ["CHAT_MSG_CHANNEL"] = 3, ["CHAT_MSG_PARTY"] = 4, ["CHAT_MSG_PARTY_LEADER"] = 4, ["CHAT_MSG_RAID"] = 4, ["CHAT_MSG_RAID_LEADER"] = 4, ["CHAT_MSG_RAID_WARNING"] = 4, ["CHAT_MSG_INSTANCE_CHAT"] = 4, ["CHAT_MSG_INSTANCE_CHAT_LEADER"] = 4, ["CHAT_MSG_DND"] = 5}
 
-local function ECFfilter(Event,msg,player,flags,IsMyFriend,good)
-	-- don't filter player/system/GM/DEV
-	-- player == "" in local defense channel
-	if player == playerName or player == "" or flags == "GM" or flags == "DEV" then return end
-
+local function NormalizeMessage(msg)
 	-- remove color/hypelink
 	local filterString = msg:gsub("|H.-|h(.-)|h","%1"):gsub("|A.-|a",""):gsub("|c%x%x%x%x%x%x%x%x",""):gsub("|r","")
 	local oriLen = #filterString
@@ -167,6 +163,15 @@ local function ECFfilter(Event,msg,player,flags,IsMyFriend,good)
 	-- If it has only symbols, don't change it
 	if msgLine == "" then msgLine = msg end
 	local annoying = oriLen > 0 and (oriLen - #msgLine) / oriLen or 0
+	return filterString, msgLine, oriLen, annoying
+end
+
+local function ECFfilter(Event,msg,player,flags,IsMyFriend,good)
+	-- don't filter player/system/GM/DEV
+	-- player == "" in local defense channel
+	if player == playerName or player == "" or flags == "GM" or flags == "DEV" then return end
+
+	local filterString, msgLine, oriLen, annoying = NormalizeMessage(msg)
 
 	local db = C.db
 	-- AggressiveFilter:
@@ -175,18 +180,18 @@ local function ECFfilter(Event,msg,player,flags,IsMyFriend,good)
 	-- Filter journal link and club link
 	if db.enableAggressive and Event <= 3 and not good then
 		if blockedPlayers[player] >= 3 then
-			return msgLine, "[屏蔽玩家]"
+			return msgLine, "[屏蔽玩家]", "aggressive"
 		elseif blockedMsgs[msgLine] >= 3 then
-			return msgLine, "[重复消息]"
+			return msgLine, "[重复消息]", "aggressive"
 		elseif annoying >= 0.25 and oriLen >= 30 then
-			return msgLine, "[符号过多]"
+			return msgLine, "[符号过多]", "aggressive"
 		elseif msg:find("|Hjournal") or msg:find("|HclubTicket") then
-			return msgLine, "[日志/社区链接]"
+			return msgLine, "[日志/社区链接]", "aggressive"
 		end
 	end
 
 	-- DND and auto-reply
-	if db.enableDND and ((Event <= 3 and flags == "DND") or Event == 5) and not IsMyFriend then return msgLine, "[忙碌/自动回复]" end
+	if db.enableDND and ((Event <= 3 and flags == "DND") or Event == 5) and not IsMyFriend then return msgLine, "[忙碌/自动回复]", "dnd" end
 
 	-- blackWord Filter
 	if Event <= (db.blackWordFilterGroup and 4 or 3) and not IsMyFriend then
@@ -208,25 +213,25 @@ local function ECFfilter(Event,msg,player,flags,IsMyFriend,good)
 						v.count = (v.count or 0) + 1
 						db.totalBlackWordsFiltered = db.totalBlackWordsFiltered + 1
 					end
-					return msgLine, "[关键字:"..k.."]"
+					return msgLine, "[关键字:"..k.."]", "keyword", {k}
 				end
 			end
 		end
 		if count >= db.lesserBlackWordThreshold then
-			return msgLine, "[次级:"..table.concat(lesserKeywords, ",").."]"
+			return msgLine, "[次级:"..tconcat(lesserKeywords, ",").."]", "lesser", lesserKeywords
 		end
 	end
 
 	-- raidAlert
 	if db.addonRAF and (Event <= 2 or Event == 4) then
 		for _,tag in ipairs(RaidAlertTagList) do
-			if msg:find(tag) then return msgLine, "[团队警报]" end
+			if msg:find(tag) then return msgLine, "[团队警报]", "raidAlert" end
 		end
 	end
 	-- questReport and partyAnnounce
 	if db.addonQRF and (Event <= 2 or Event == 4) then
 		for _,tag in ipairs(QuestReportTagList) do
-			if msg:find(tag) then return msgLine, "[任务组队]" end
+			if msg:find(tag) then return msgLine, "[任务组队]", "questReport" end
 		end
 	end
 
@@ -244,11 +249,61 @@ local function ECFfilter(Event,msg,player,flags,IsMyFriend,good)
 			-- if multiple msgs in 0.6s, filter it (channel & emote only)
 			if line[1] == msgtable[1] and ((Event == 3 and msgtable[3] - line[3] < 0.6) or strDiff(line[2],msgtable[2]) <= 0.1) then
 				tremove(chatLines, i)
-				return msgLine, "[重复过滤]"
+				return msgLine, "[重复过滤]", "repeat"
 			end
 		end
 		if chatLinesSize >= 30 then tremove(chatLines, 1) end
 	end
+end
+
+-- Read-only evaluation for the UI rule tester (no side effects on stats/history/repeat cache)
+function B:EvaluateMessagePreview(msg)
+	if type(msg) ~= "string" or msg == "" then return false end
+	local filterString, msgLine, oriLen, annoying = NormalizeMessage(msg)
+	local db = C.db
+
+	if db.enableAggressive then
+		if annoying >= 0.25 and oriLen >= 30 then
+			return true, "[符号过多]", "aggressive"
+		elseif msg:find("|Hjournal") or msg:find("|HclubTicket") then
+			return true, "[日志/社区链接]", "aggressive"
+		end
+	end
+
+	local count = 0
+	local lesserKeywords = {}
+	for k,v in pairs(db.blackWordList) do
+		local valid, match = true, nil
+		if v.regex then
+			valid, match = pcall(string.find, filterString, k)
+		else
+			match = msgLine:find(k, 1, true)
+		end
+		if valid and match then
+			if v.lesser then
+				count = count + 1
+				lesserKeywords[#lesserKeywords+1] = k
+			else
+				return true, "[关键字:"..k.."]", "keyword", {k}
+			end
+		end
+	end
+	if count >= db.lesserBlackWordThreshold then
+		return true, "[次级:"..tconcat(lesserKeywords, ",").."]", "lesser", lesserKeywords
+	end
+
+	if db.addonRAF then
+		for _,tag in ipairs(RaidAlertTagList) do
+			if msg:find(tag) then return true, "[团队警报]", "raidAlert" end
+		end
+	end
+	if db.addonQRF then
+		for _,tag in ipairs(QuestReportTagList) do
+			if msg:find(tag) then return true, "[任务组队]", "questReport" end
+		end
+	end
+
+	return false, nil, nil, count > 0 and lesserKeywords or nil
 end
 
 local prevLineID, prevEvent, filterResult
@@ -270,7 +325,7 @@ local function PreECFfilter(self,event,msg,player,language,_,_,flags,_,_,_,_,lin
 			IsMyFriend = C_BattleNet_GetGameAccountInfoByGUID(guid) or C_FriendList_IsFriend(guid)
 			good = IsMyFriend or IsGuildMember(guid) or IsGUIDInGroup(guid)
 		end
-		local result, reason = ECFfilter(chatEvents[event],msg,player,flags,IsMyFriend,good)
+		local result, reason, reasonType, matchedKeywords = ECFfilter(chatEvents[event],msg,player,flags,IsMyFriend,good)
 		filterResult = result
 
 		if result and not good then
@@ -290,9 +345,14 @@ local function PreECFfilter(self,event,msg,player,language,_,_,flags,_,_,_,_,lin
 				msg = msg,
 				event = event,
 				reason = reason or "[未知原因]",
+				reasonType = reasonType or "other",
+				matchedKeywords = matchedKeywords,
 			})
 			if #blockedHistory > MAX_BLOCKED_HISTORY then
 				table.remove(blockedHistory)
+			end
+			if C.OnBlockedHistoryUpdated then
+				pcall(C.OnBlockedHistoryUpdated, C)
 			end
 		end
 	end
