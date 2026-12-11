@@ -88,6 +88,8 @@ Modern standalone chat, keyword, anti-spam, and loot filter for World of Warcraf
 
 ---
 
-## 致谢 / Credits
+## Credits / 致谢
 
-Based on [EnhancedChatFilterMODFix](https://github.com/Rubgrsch/EnhancedChatFilterMODFix) by **Rubgrsch** and the original **EnhancedChatFilter** by **eucalyptisch**, with early Chinese localization contributions by **szpunk** and **EK**. Maintained and adapted for WoW Forever by **Rutenioum**.
+This version is modified from [Rubgrsch's EnhancedChatFilterMODFix](https://github.com/Rubgrsch/EnhancedChatFilterMODFix) and adapted for WoW Forever. Thanks to Rubgrsch for maintaining it, and to the original author eucalyptisch and early Chinese modifier szpunk for their contributions.
+
+本版本基于 [Rubgrsch 的 EnhancedChatFilterMODFix](https://github.com/Rubgrsch/EnhancedChatFilterMODFix) 修改并适配无限服。感谢 Rubgrsch 的维护，以及原作者 eucalyptisch、早期中文修改者 szpunk 的贡献。
