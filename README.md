@@ -1,6 +1,6 @@
 # EnhancedChatFilter Forever
 
-Version: `1.1.0` (SemVer) · Game: World of Warcraft Forever (`Interface 16001`) · Locales: `enUS` / `zhCN` / `zhTW`
+Version: `1.1.1` (SemVer) · Game: World of Warcraft Forever (`Interface 16001`) · Locales: `enUS` / `zhCN` / `zhTW`
 
 Modern standalone chat, keyword, anti-spam, and loot filter for World of Warcraft Forever, with zero AceGUI/AceConfig dependency.
 
@@ -17,15 +17,15 @@ Modern standalone chat, keyword, anti-spam, and loot filter for World of Warcraf
 
 ---
 
-## v1.1.0 使用说明 / Quick guide
+## v1.1.1 使用说明 / Quick guide
 
 | 入口 | 用途 |
 | --- | --- |
 | `/ecf pause` | 暂停或恢复本次会话的消息过滤、成就合并和陌生人组队拦截。重载界面后恢复过滤。 |
 | `/ecf sys` | 管理系统消息和屏幕红字的关键词。默认词表为空，按纯文本匹配，可添加当前语言预设。 |
-| `/ecf bubble` | 依次切换不干预、仅主城关闭、全部关闭。返回不干预时尝试恢复登录时的聊天气泡设置。 |
+| `/ecf bubble` | 依次切换不干预、仅主城关闭、全部关闭。离开主城或停止接管时恢复原设置。若始终无法读取原值，仅在成功隐藏过气泡后回退为开启。 |
 | `/ecf general` | 分别设置六类频道的关键词和单人重复规则，以及好友、公会、队伍豁免。 |
-| `/ecf kw` | 取消勾选可停用关键词，重新勾选即可恢复。停用词受自动清理保护，导出时带第四栏 d。 |
+| `/ecf kw` | 取消勾选可停用关键词，重新勾选即可恢复。重新添加停用词会提示恢复数量，普通与次级类型不变时保留原计数。停用词受自动清理保护，导出时带第四栏 d。 |
 
 首次升级会把旧版组队规则迁移到小队、团队及副本频道。符号过多过滤默认开启，对陌生人的长消息单独生效。跨玩家去重默认关闭，启用后在公共频道、说话、喊话间比较归一化内容，默认窗口 15 秒，可调 5–60 秒，每次重复刷新计时。少于 6 字节的内容和“进组”放行。日志记录被过滤的熟人消息及陌生语言，保留最近 500 条。
 

@@ -203,14 +203,14 @@ local function CreatePill(parent, text, width, height, onClick)
 	return btn
 end
 
-local function CreateInputBox(parent, width, height, placeholder)
+local function CreateInputBox(parent, width, height, placeholder, holder)
 	local box = _G.CreateFrame("EditBox", nil, parent)
 	box:SetSize(width or 200, height or 26)
 	box:SetAutoFocus(false)
 	box:SetFontObject("ChatFontNormal")
 	if box.SetTextInsets then box:SetTextInsets(8, 8, 0, 0) end
 	box:SetTextColor(COLORS.text[1], COLORS.text[2], COLORS.text[3], 1)
-	SetFlatBackdrop(box, COLORS.inputBg, COLORS.border)
+	SetFlatBackdrop(holder or box, COLORS.inputBg, COLORS.border)
 
 	local ph = box:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
 	ph:SetPoint("LEFT", 8, 0)
@@ -231,11 +231,11 @@ local function CreateInputBox(parent, width, height, placeholder)
 	box.UpdatePlaceholder = UpdatePlaceholder
 
 	box:SetScript("OnEditFocusGained", function(self)
-		SetBorderColor(self, COLORS.accent)
+		SetBorderColor(holder or self, COLORS.accent)
 		self.placeholder:Hide()
 	end)
 	box:SetScript("OnEditFocusLost", function(self)
-		SetBorderColor(self, COLORS.border)
+		SetBorderColor(holder or self, COLORS.border)
 		UpdatePlaceholder(self)
 	end)
 	box:SetScript("OnEscapePressed", function(self)
@@ -820,7 +820,7 @@ local function BuildGeneralPage(parent)
 	end
 	local cells = {}
 	for col, rule in ipairs({"keyword", "repeat"}) do
-		local x = 100 + col * 130
+		local x = 220 + col * 110
 		CreateLabel(matrix, L["Rule_"..rule], "GameFontNormal", COLORS.text):SetPoint("TOPLEFT", x, -12)
 		for i, group in ipairs({"channel","say","whisper","party","raid","instance"}) do
 			local top = -34 - (i-1)*28
@@ -840,13 +840,14 @@ local function BuildGeneralPage(parent)
 			end
 		end
 	end
-	local relations = Card(L["Exemptions"], 70)
+	local relations = Card(L["Exemptions"], 94)
+	CreateLabel(relations, L["ExemptionHint"], "GameFontHighlightSmall", COLORS.muted):SetPoint("TOPLEFT", 14, -34)
 	for i, key in ipairs({"friends", "guild", "group"}) do
 		local box = CreateCompactCheckbox(relations, L["Ex_"..key], nil, function(value)
 			C.db.exemptions[key] = value
 		end)
 		box:SetWidth(170)
-		box:SetPoint("TOPLEFT", 14+(i-1)*174, -34)
+		box:SetPoint("TOPLEFT", 14+(i-1)*174, -56)
 		cells[#cells+1] = function() box:SetChecked(C.db.exemptions[key]) end
 	end
 	local bubble = Card(L["Bubble"], 104)
@@ -950,13 +951,15 @@ local function BuildKeywordsPage(parent)
 		local raw = kwInput:GetText() or ""
 		local isRegex = regexCheck:GetChecked()
 		local isLesser = lesserCheck:GetChecked()
-		local added, failed = C:BatchAddBlackWords(raw, isRegex, isLesser)
+		local added, failed, _, restored = C:BatchAddBlackWords(raw, isRegex, isLesser)
 		if added > 0 then
 			kwInput:SetText("")
 			kwInput:UpdatePlaceholder()
 			regexCheck:SetChecked(false)
 			lesserCheck:SetChecked(false)
-			if #failed > 0 then
+			if restored > 0 then
+				SetFeedback(format(L["KeywordRestored"], added, restored, #failed), #failed > 0 and COLORS.accent or COLORS.success)
+			elseif #failed > 0 then
 				SetFeedback(format(L["KeywordAddPartial"], added, #failed, tconcat(failed, ", ")), COLORS.accent)
 			else
 				SetFeedback(format(L["BatchAddSuccess"], added), COLORS.success)
@@ -981,11 +984,11 @@ local function BuildKeywordsPage(parent)
 
 	local pills = {}
 	local pillDefs = {
-		{key = "all", width = 56},
-		{key = "normal", width = 56},
-		{key = "lesser", width = 56},
-		{key = "regex", width = 56},
-		{key = "disabled", width = 60},
+		{key = "all", width = 50},
+		{key = "normal", width = 58},
+		{key = "lesser", width = 64},
+		{key = "regex", width = 60},
+		{key = "disabled", width = 56},
 	}
 	local pillX = 0
 	for _, def in ipairs(pillDefs) do
@@ -1016,7 +1019,7 @@ local function BuildKeywordsPage(parent)
 	end)
 	ioBtn:SetPoint("RIGHT", clearBtn, "LEFT", -6, 0)
 
-	local searchBox = CreateInputBox(bar, 126, 26, L["SearchKeywordsPlaceholder"])
+	local searchBox = CreateInputBox(bar, 118, 26, L["SearchKeywordsPlaceholder"])
 	searchBox:SetPoint("RIGHT", ioBtn, "LEFT", -6, 0)
 	searchBox._onChanged = function(_, text)
 		ui.kwSearch = text or ""
@@ -1214,20 +1217,28 @@ local function BuildSystemPage(parent)
 		checks[key] = check
 	end
 	local add = Panel(-76, 78)
-	local scroller = _G.CreateFrame("ScrollFrame", nil, add)
-	scroller:SetSize(322, 34)
-	scroller:SetPoint("TOPLEFT", 12, -8)
+	local holder = _G.CreateFrame("Frame", nil, add)
+	holder:SetSize(322, 34)
+	holder:SetPoint("TOPLEFT", 12, -8)
+	holder:EnableMouse(true)
+	local scroller = _G.CreateFrame("ScrollFrame", nil, holder)
+	scroller:SetSize(318, 30)
+	scroller:SetPoint("CENTER", 0, 0)
 	scroller:EnableMouseWheel(true)
 	scroller:SetScript("OnMouseWheel", function(self, delta)
 		self:SetVerticalScroll(max(0, min(self:GetVerticalScrollRange(), self:GetVerticalScroll() - delta*16)))
 	end)
-	local input = CreateInputBox(scroller, 322, 34, L["SystemHint"])
+	local input = CreateInputBox(scroller, 318, 30, L["SystemHint"], holder)
+	local function FocusInput() input:SetFocus() end
+	holder:SetScript("OnMouseDown", FocusInput)
+	scroller:EnableMouse(true)
+	scroller:SetScript("OnMouseDown", FocusInput)
 	input:SetMultiLine(true)
 	scroller:SetScrollChild(input)
 	input:SetScript("OnCursorChanged", function(_, _, y, _, height)
-		local offset = scroller:GetVerticalScroll()
+		local offset, selfHeight = scroller:GetVerticalScroll(), scroller:GetHeight()
 		if -y < offset then scroller:SetVerticalScroll(-y)
-		elseif -y + height > offset + 34 then scroller:SetVerticalScroll(-y + height - 34) end
+		elseif -y + height > offset + selfHeight then scroller:SetVerticalScroll(-y + height - selfHeight) end
 	end)
 	local status = CreateLabel(add, L["SystemHelp"], "GameFontHighlightSmall", COLORS.muted)
 	status:SetPoint("BOTTOMLEFT", 12, 10)
@@ -1239,6 +1250,7 @@ local function BuildSystemPage(parent)
 		Submit(input:GetText())
 		input:SetText("")
 		input:UpdatePlaceholder()
+		scroller:SetVerticalScroll(0)
 	end):SetPoint("TOPLEFT", 342, -10)
 	CreateButton(add, L["Presets"], 136, 28, "default", function()
 		Submit(L["SystemPreset"])

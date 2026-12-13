@@ -315,13 +315,14 @@ function C:AddBlackWord(word, isRegex, isLesser)
 	if isRegex then tbl.regex = true end
 	local storedKey = isRegex and word or word:upper()
 	local old = C.db.blackWordList[storedKey]
+	if old and (not not old.lesser) == (not not isLesser) then tbl.count = old.count end
 	C.db.blackWordList[storedKey] = tbl
 	RefreshKeywordCleanupFlag()
 	return true, storedKey, old and old.disabled == true
 end
 
 function C:BatchAddBlackWords(text, isRegex, isLesser)
-	if type(text) ~= "string" then return 0, {}, {} end
+	if type(text) ~= "string" then return 0, {}, {}, 0 end
 	local normalized = text:gsub("\r\n", "\n"):gsub("\r", "\n")
 	if not isRegex then
 		-- Support English/Chinese commas and semicolons in addition to newlines
@@ -329,11 +330,12 @@ function C:BatchAddBlackWords(text, isRegex, isLesser)
 			:gsub("\239\188\155", "\n") -- ；
 			:gsub("[,;]", "\n")
 	end
-	local addedKeys, failedWords = {}, {}
+	local addedKeys, failedWords, restored = {}, {}, 0
 	for piece in normalized:gmatch("([^\n]+)") do
 		local word = Trim(piece)
 		if word ~= "" then
-			local ok, res = C:AddBlackWord(word, isRegex, isLesser)
+			local ok, res, reenabled = C:AddBlackWord(word, isRegex, isLesser)
+			if reenabled then restored = restored + 1 end
 			if ok then
 				addedKeys[#addedKeys + 1] = res
 			else
@@ -341,7 +343,7 @@ function C:BatchAddBlackWords(text, isRegex, isLesser)
 			end
 		end
 	end
-	return #addedKeys, failedWords, addedKeys
+	return #addedKeys, failedWords, addedKeys, restored
 end
 
 function C:SetBlackWordEnabled(key, enabled)
@@ -632,6 +634,12 @@ function C:FormatTimeAgo(timestamp, now)
 	end
 end
 
+local function LegacyKeyword(reason)
+	return reason:match("^%[关键字:%s*(.-)%]$")
+		or reason:match("^%[關鍵字:%s*(.-)%]$")
+		or reason:match("^%[Keyword:%s*(.-)%]$")
+end
+
 function C:InferReasonCategory(entry)
 	local rt = entry and entry.reasonType
 	if rt == "keyword" or rt == "lesser" then return "keyword" end
@@ -639,7 +647,7 @@ function C:InferReasonCategory(entry)
 	if rt == "aggressive" then return "aggressive" end
 	if rt then return "other" end
 	local reason = entry and entry.reason or ""
-	if reason:find("^%[关键字:") or reason:find("^%[次级:") then
+	if LegacyKeyword(reason) or reason:find("^%[次级:") or reason:find("^%[次級:") or reason:find("^%[Lesser:") then
 		return "keyword"
 	elseif reason:find("重复过滤", 1, true) then
 		return "repeat"
@@ -657,7 +665,7 @@ function C:GetEntryRemovableKeyword(entry)
 		if C.db.blackWordList[k] then return k end
 	end
 	local reason = entry.reason or ""
-	local parsed = reason:match("^%[关键字:(.-)%]$")
+	local parsed = LegacyKeyword(reason)
 	if parsed and C.db.blackWordList[parsed] then
 		return parsed
 	end
@@ -755,12 +763,13 @@ C.paused = false
 function C:IsPaused() return self.paused end
 function C:SetPaused(value)
 	self.paused = not not value
-	if self.OnConfigChanged then self:OnConfigChanged("paused") end
+	if self.OnConfigChanged then pcall(self.OnConfigChanged, self, "paused") end
 end
 function C:TogglePaused() self:SetPaused(not self.paused) end
 
 function C:IsChannelRuleEnabled(group, rule)
-	local row = self.db.channelMatrix[group]
+	local matrix = self.db and self.db.channelMatrix
+	local row = matrix and matrix[group]
 	return row and row[rule] or false
 end
 

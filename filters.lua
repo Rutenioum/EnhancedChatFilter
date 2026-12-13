@@ -567,27 +567,36 @@ local function CurrentZone()
 	return zone or "?", false
 end
 
+local bubbleOverride = false
+
+local function ReadBubbleSetting()
+	local ok, value = pcall(C_CVar and C_CVar.GetCVar or GetCVar, "chatBubbles")
+	if ok and B:IsReadable(value) and (value == "0" or value == "1" or value == 0 or value == 1) then
+		initialChatBubbles = tostring(value)
+	end
+end
+
+local function SetBubbleOverride(hide)
+	if not hide and not bubbleOverride then return end
+	-- Never sample our own override as the original setting.
+	if hide and not bubbleOverride and not initialChatBubbles then ReadBubbleSetting() end
+	local target = hide and "0" or initialChatBubbles or "1"
+	local ok, result = pcall(C_CVar and C_CVar.SetCVar or SetCVar, "chatBubbles", target)
+	if ok and result ~= false then bubbleOverride = hide end
+end
+
 function C:ApplyBubbleMode(restore)
 	if not self.db then return end
 	local zone, city = CurrentZone()
 	local mode = self.db.bubbleMode
-	local hide = mode == "all" or (mode == "city" and city)
-	local target = initialChatBubbles
-	if mode ~= "off" and hide then target = "0" end
-	self.bubbleZone, self.bubbleHidden = zone, false
-	if (restore or mode ~= "off") and initialChatBubbles then
-		local ok, result = pcall(C_CVar and C_CVar.SetCVar or SetCVar, "chatBubbles", target)
-		self.bubbleHidden = ok and result ~= false and hide
+	if restore or mode ~= "off" then
+		SetBubbleOverride(mode == "all" or (mode == "city" and city))
 	end
-	if self.OnBubbleChanged then self:OnBubbleChanged() end
+	self.bubbleZone, self.bubbleHidden = zone, bubbleOverride
+	if self.OnBubbleChanged then pcall(self.OnBubbleChanged, self) end
 end
 
--- Avoid carrying the temporary override into the next login or UI reload.
-B:AddEventScript("PLAYER_LOGOUT", function()
-	if C.db and C.db.bubbleMode ~= "off" and initialChatBubbles then
-		pcall(C_CVar and C_CVar.SetCVar or SetCVar, "chatBubbles", initialChatBubbles)
-	end
-end)
+B:AddEventScript("PLAYER_LOGOUT", function() SetBubbleOverride(false) end)
 
 local function UpdateZone() C:ApplyBubbleMode() end
 for _, event in ipairs({"PLAYER_ENTERING_WORLD", "ZONE_CHANGED", "ZONE_CHANGED_NEW_AREA"}) do
@@ -595,8 +604,7 @@ for _, event in ipairs({"PLAYER_ENTERING_WORLD", "ZONE_CHANGED", "ZONE_CHANGED_N
 end
 
 B:AddInitScript(function()
-	local ok, value = pcall(C_CVar and C_CVar.GetCVar or GetCVar, "chatBubbles")
-	if ok and B:IsReadable(value) then initialChatBubbles = value end
+	ReadBubbleSetting()
 	UpdateZone()
 	if UIErrorsFrame and UIErrorsFrame.AddMessage then
 		local original = UIErrorsFrame.AddMessage

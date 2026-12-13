@@ -72,7 +72,7 @@ local function makeMockWidget(events)
  return newObject
 end
 
-local function setup(modern, saved, noLibs, failRegistration, withUI, locale)
+local function setup(modern, saved, noLibs, failRegistration, withUI, locale, readBubble)
  local env = setmetatable({}, {__index = _G})
  env._G = env
  env.format, env.max, env.min, env.tremove = string.format, math.max, math.min, table.remove
@@ -130,10 +130,13 @@ local function setup(modern, saved, noLibs, failRegistration, withUI, locale)
  env.C_AddOns = {
   GetAddOnMetadata = function(_, field)
    if field == 'Title' then return 'EnhancedChatFilter Forever' end
-   if field == 'Version' then return '1.1.0' end
+   if field == 'Version' then return '1.1.1' end
   end,
  }
- env.C_CVar = {GetCVar = function() return '1' end, SetCVar = function(_, v) env.toast = v end}
+ env.C_CVar = {GetCVar = function(key)
+  if key=='chatBubbles' and readBubble then return readBubble() end
+  return '1'
+ end, SetCVar = function(_, v) env.toast = v end}
  env.SetCVar = env.C_CVar.SetCVar
  env.GetAchievementLink = function(id) return '|Hachievement:'..id..'|h[Achievement]|h' end
  env.GetPlayerInfoByGUID = function() if env.missingPlayer then return end; return 'Warrior','WARRIOR',nil,nil,nil,'Other','' end
@@ -433,8 +436,8 @@ end)
 test('display name and SemVer version formatting', function()
  local c = setup()
  assert(c:GetDisplayName() == 'EnhancedChatFilter Forever')
- assert(c:GetVersion() == '1.1.0')
- assert(c:FormatVersion() == 'v1.1.0')
+ assert(c:GetVersion() == '1.1.1')
+ assert(c:FormatVersion() == 'v1.1.1')
 end)
 test('enUS acts as default fallback locale on English clients', function()
  local env = setmetatable({GetLocale = function() return 'enUS' end}, {__index = _G})
@@ -696,6 +699,107 @@ test('system tab, log actions and keyword picker',function()
  click('频道设置 →')
  click('暂停过滤')
  assert(c.paused)
+end)
+
+test('bubble retry preserves an original zero and tolerates UI errors',function()
+ local reads=0
+ local c,_,env,_,_,fire=setup(false,nil,false,false,true,nil,function()
+  reads=reads+1
+  if reads>1 then return '0' end
+ end)
+ local writes={}
+ env.C_CVar.SetCVar=function(k,v) assert(k=='chatBubbles'); writes[#writes+1]=v end
+ c.OnBubbleChanged=function() error('mock failure') end
+ c:SetSetting('bubbleMode','all')
+ fire('ZONE_CHANGED')
+ c:SetSetting('bubbleMode','off')
+ assert(reads==2 and #writes==3 and writes[3]=='0')
+end)
+
+test('unknown bubble value restores only after a successful hide',function()
+ local c,_,env,_,_,fire=setup(false,nil,false,false,true,nil,function() end)
+ local writes={}
+ env.C_CVar.SetCVar=function(k,v) writes[#writes+1]=v end
+ c:SetSetting('bubbleMode','city')
+ c:SetSetting('bubbleMode','off')
+ assert(#writes==0)
+ c:SetSetting('bubbleMode','city')
+ env.zone='Stormwind'
+ fire('ZONE_CHANGED')
+ env.zone='Forest'
+ fire('ZONE_CHANGED')
+ assert(writes[1]=='0' and writes[2]=='1')
+ c:SetSetting('bubbleMode','all')
+ fire('PLAYER_LOGOUT')
+ assert(writes[3]=='0' and writes[4]=='1')
+end)
+
+test('failed bubble write never forces bubbles on',function()
+ local c,_,env=setup(false,nil,false,false,true,nil,function() error('unavailable') end)
+ local writes=0
+ env.C_CVar.SetCVar=function() writes=writes+1; return false end
+ c:SetSetting('bubbleMode','all')
+ c:SetSetting('bubbleMode','off')
+ assert(writes==1 and not c.bubbleHidden)
+end)
+
+test('restored keyword counts and mixed batch feedback',function()
+ local c=setup()
+ c.db.blackWordList.A={count=8,disabled=true,lesser=false}
+ local n,failed,keys,restored=c:BatchAddBlackWords('a,b,bad!')
+ assert(n==2 and #failed==1 and #keys==2 and restored==1)
+ assert(c.db.blackWordList.A.count==8 and not c.db.blackWordList.A.disabled)
+ c:SetBlackWordEnabled('A',false)
+ c:AddBlackWord('a',false,true)
+ assert(not c.db.blackWordList.A.count)
+ assert(select(4,c:BatchAddBlackWords(nil))==0)
+end)
+
+test('three legacy keyword log formats',function()
+ local c=setup()
+ c:AddBlackWord('abc')
+ for _,reason in ipairs({'[关键字:ABC]','[關鍵字:ABC]','[Keyword: ABC]'}) do
+  local entry={reason=reason}
+  assert(c:InferReasonCategory(entry)=='keyword' and c:GetEntryActionableKeywords(entry)[1]=='ABC')
+ end
+ for _,reason in ipairs({'[次级:A,B]','[次級:A,B]','[Lesser: A,B]'}) do
+  assert(c:InferReasonCategory({reason=reason})=='keyword')
+ end
+end)
+
+test('paused state survives UI error and missing channel config',function()
+ local c=setup()
+ c.OnConfigChanged=function() error('mock failure') end
+ c:SetPaused(true)
+ assert(c:IsPaused())
+ c.db.channelMatrix=nil
+ assert(not c:IsChannelRuleEnabled('say','keyword'))
+ c.db=nil
+ assert(not c:IsChannelRuleEnabled('say','keyword'))
+end)
+
+test('system input has fixed border, blank area focus and scroll reset',function()
+ local c,_,env=setup()
+ assert(c:ShowUI('system'))
+ local input
+ for _,w in ipairs(env.widgets) do
+  if w._kind=='EditBox' and w:GetScript('OnCursorChanged') and w:GetWidth()==318 then input=w end
+ end
+ local scroll=input.parent
+ local holder=scroll.parent
+ assert(holder._ecfBg and not input._ecfBg)
+ for _,frame in ipairs({holder,scroll}) do
+  input:ClearFocus()
+  frame:GetScript('OnMouseDown')(frame)
+  assert(input:HasFocus())
+ end
+ input:SetText('alpha\nbeta\ngamma')
+ input:GetScript('OnCursorChanged')(input,0,-55,1,16)
+ assert(scroll:GetVerticalScroll()>0)
+ for _,w in ipairs(env.widgets) do
+  if w.parent==holder.parent and w._kind=='Button' and w:GetWidth()==64 then w:GetScript('OnClick')(w) end
+ end
+ assert(c.db.systemWordList.gamma and input:GetText()=='' and scroll:GetVerticalScroll()==0)
 end)
 
 print(string.format('%d/%d passed',total-failures,total))
