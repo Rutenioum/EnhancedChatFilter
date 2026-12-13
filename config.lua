@@ -300,7 +300,8 @@ function C:GetGeneralStats()
 		enabledKeywordCount = keywordCount - disabled, disabledKeywordCount = disabled,
 		lesserCount = lesserCount,
 		regexCount = regexCount,
-		blockedCount = C.blockedHistory and #C.blockedHistory or 0,
+		blockedCount = C.sessionBlockedCount or 0,
+		historyCount = C.blockedHistory and #C.blockedHistory or 0,
 	}
 end
 

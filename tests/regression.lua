@@ -7,7 +7,7 @@ local function test(name, f)
  if not ok then failures = failures + 1 end
 end
 
-local function makeMockWidget(events)
+local function makeMockWidget(events, labels)
  local function newObject(kind, name)
   local o = {
    _kind = kind, _name = name, _shown = true, _text = '', _val = 0,
@@ -66,7 +66,11 @@ local function makeMockWidget(events)
   function o:GetVerticalScroll() return self._scroll or 0 end
   function o:GetVerticalScrollRange() return 100 end
   function o:CreateTexture() return newObject('Texture') end
-  function o:CreateFontString() return newObject('FontString') end
+  function o:CreateFontString()
+   local label = newObject('FontString')
+   labels[#labels+1] = label
+   return label
+  end
   return o
  end
  return newObject
@@ -77,7 +81,8 @@ local function setup(modern, saved, noLibs, failRegistration, withUI, locale, re
  env._G = env
  env.format, env.max, env.min, env.tremove = string.format, math.max, math.min, table.remove
  local events, filters, timers, output = {}, {}, {}, {}
- local newObject = makeMockWidget(events)
+ env.labels = {}
+ local newObject = makeMockWidget(events, env.labels)
  env.widgets = {}
  env.CreateFrame = function(kind, name, parent)
   local widget = newObject(kind, name)
@@ -130,7 +135,7 @@ local function setup(modern, saved, noLibs, failRegistration, withUI, locale, re
  env.C_AddOns = {
   GetAddOnMetadata = function(_, field)
    if field == 'Title' then return 'EnhancedChatFilter Forever' end
-   if field == 'Version' then return '1.1.2' end
+   if field == 'Version' then return '1.1.3' end
   end,
  }
  env.C_CVar = {GetCVar = function(key)
@@ -233,6 +238,45 @@ test('monster repeat and multiple windows',function() local c,chat=setup(); c.db
 test('system spell filter',function() local _,chat=setup(); assert(chat('CHAT_MSG_SYSTEM','ERR_LEARN_SPELL_STest',1)) end)
 test('explicit loot and currency filters',function() local c,chat=setup(); c.db.lootItemFilterList[123]=true; c.db.lootCurrencyFilterList[7]=true; assert(chat('CHAT_MSG_LOOT','|Hitem:123|h[item]|h',1)); assert(chat('CHAT_MSG_CURRENCY','|Hcurrency:7|h[cur]|h',2)) end)
 test('missing item info retains saved filter',function() local c,_,_,_,_,fire=setup(); fire('GET_ITEM_INFO_RECEIVED',71096,false); assert(c.db.lootItemFilterList[71096]) end)
+test('session total is independent of retained history and resets on reload',function()
+ local c,chat=setup()
+ c.db.blackWordList.SPAM={}
+ for i=1,501 do
+  assert(chat('CHAT_MSG_CHANNEL','spam',i))
+  assert(chat('CHAT_MSG_CHANNEL','spam',i))
+ end
+ local stats=c:GetGeneralStats()
+ assert(stats.blockedCount==501 and stats.historyCount==500)
+ c:ClearBlockedHistory()
+ stats=c:GetGeneralStats()
+ assert(stats.blockedCount==501 and stats.historyCount==0)
+ assert(chat('CHAT_MSG_CHANNEL','spam',502))
+ assert(c:GetGeneralStats().blockedCount==502 and c:GetGeneralStats().historyCount==1)
+ local fresh=setup(false,c.db)
+ assert(fresh:GetGeneralStats().blockedCount==0)
+end)
+
+test('header and summary group thousands while log badge uses retained size',function()
+ local c,chat,env,timers=setup()
+ c.db.blackWordList.SPAM={}
+ for i=1,1000 do chat('CHAT_MSG_CHANNEL','spam',i) end
+ assert(c:ShowUI('general'))
+ local function findLabel(text)
+  for _,label in ipairs(env.labels) do if label:GetText()==text then return label end end
+  error('missing label '..text)
+ end
+ local header=findLabel('本次已拦截：1,000 条')
+ local summary=findLabel('本次拦截：1,000 条')
+ local badge=findLabel('500')
+ c:ClearBlockedHistory()
+ timers[#timers]()
+ assert(badge:GetText()=='0' and header:GetText()=='本次已拦截：1,000 条')
+ assert(summary:GetText()=='本次拦截：1,000 条')
+ chat('CHAT_MSG_CHANNEL','spam',1001)
+ timers[#timers]()
+ assert(header:GetText()=='本次已拦截：1,001 条' and badge:GetText()=='1')
+end)
+
 test('history capped at 500 and clear works',function() local c,chat=setup(); c.db.blackWordList.SPAM={}; for i=1,501 do chat('CHAT_MSG_CHANNEL','spam',i) end; assert(#c.blockedHistory==500); local all=c:GetFilteredHistory('all',''); assert(#all==500); c:ClearBlockedHistory(); assert(#c.blockedHistory==0) end)
 test('logout retains filter history',function() local c,chat,env,_,_,fire=setup(); c.db.blackWordList.SPAM={}; chat('CHAT_MSG_CHANNEL','spam',1); fire('PLAYER_LOGOUT'); assert(env.ecfDB==c.db); assert(c.db.blockedPlayers.Realm.Other==1) end)
 test('all chat paths pass secret text',function() local _,chat=setup(); for _,e in ipairs({'CHAT_MSG_MONSTER_SAY','CHAT_MSG_SYSTEM','CHAT_MSG_ACHIEVEMENT','CHAT_MSG_LOOT','CHAT_MSG_CURRENCY'}) do assert(not chat(e,{secret=true},1)) end end)
@@ -436,8 +480,8 @@ end)
 test('display name and SemVer version formatting', function()
  local c = setup()
  assert(c:GetDisplayName() == 'EnhancedChatFilter Forever')
- assert(c:GetVersion() == '1.1.2')
- assert(c:FormatVersion() == 'v1.1.2')
+ assert(c:GetVersion() == '1.1.3')
+ assert(c:FormatVersion() == 'v1.1.3')
 end)
 test('enUS acts as default fallback locale on English clients', function()
  local env = setmetatable({GetLocale = function() return 'enUS' end}, {__index = _G})

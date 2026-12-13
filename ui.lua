@@ -674,6 +674,15 @@ local function CreateImportExportModal(parent, onAfterImport)
 	return overlay
 end
 
+local function FormatBlockedCount(count)
+	local digits = tostring(count)
+	while true do
+		local grouped, changed = digits:gsub("^(%d+)(%d%d%d)", "%1,%2")
+		if changed == 0 then return digits end
+		digits = grouped
+	end
+end
+
 local function RefreshHeaderAndSidebar()
 	if not ui.frame then return end
 	local stats = C:GetGeneralStats()
@@ -687,11 +696,11 @@ local function RefreshHeaderAndSidebar()
 		ui.navBadges.system:SetText(tostring(count))
 	end
 	if ui.headerBadge then
-		ui.headerBadge:SetText(format(L["SessionBlockedBadge"], stats.blockedCount))
+		ui.headerBadge:SetText(format(L["SessionBlockedBadge"], FormatBlockedCount(stats.blockedCount)))
 	end
 	if ui.navBadges then
 		if ui.navBadges.keywords then ui.navBadges.keywords:SetText(tostring(stats.keywordCount)) end
-		if ui.navBadges.log then ui.navBadges.log:SetText(tostring(stats.blockedCount)) end
+		if ui.navBadges.log then ui.navBadges.log:SetText(tostring(stats.historyCount)) end
 		if ui.navBadges.loot then
 			local _, lootCounts = C:GetLootEntries("all")
 			ui.navBadges.loot:SetText(tostring(lootCounts.all))
@@ -732,7 +741,7 @@ local function BuildGeneralPage(parent)
 	statKeywords:SetPoint("LEFT", 164, 0)
 
 	local statBlocked = CreateLabel(summary, "", "GameFontHighlight", COLORS.cyan)
-	statBlocked:SetPoint("LEFT", 300, 0)
+	statBlocked:SetPoint("LEFT", 284, 0)
 
 	local jumpLogBtn = CreateButton(summary, L["ViewBlockedLog"], 110, 26, "primary", function()
 		ui:SelectTab("log")
@@ -899,7 +908,7 @@ local function BuildGeneralPage(parent)
 		local stats = C:GetGeneralStats()
 		statFilters:SetText(format(L["SummaryEnabledFilters"], stats.enabledFilters, stats.totalFilters))
 		statKeywords:SetText(format(L["SummaryKeywords"], stats.keywordCount))
-		statBlocked:SetText(format(L["SummaryBlocked"], stats.blockedCount))
+		statBlocked:SetText(format(L["SummaryBlocked"], FormatBlockedCount(stats.blockedCount)))
 		for key, row in pairs(rows) do
 			row:SetChecked(C:GetSetting(key))
 		end

@@ -96,6 +96,7 @@ local initTime
 
 -- Blocked message history for UI display
 local blockedHistory = {}
+C.sessionBlockedCount = 0
 local MAX_BLOCKED_HISTORY = 500
 
 -- Load DB
@@ -372,6 +373,7 @@ local function RecordBlockedHistory(player, guid, msg, event, reason, reasonType
 		reasonType = reasonType or "other",
 		matchedKeywords = matchedKeywords,
 	})
+	C.sessionBlockedCount = C.sessionBlockedCount + 1
 	if #blockedHistory > MAX_BLOCKED_HISTORY then
 		table.remove(blockedHistory)
 	end
