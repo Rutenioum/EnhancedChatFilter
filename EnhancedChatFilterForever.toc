@@ -5,7 +5,7 @@
 ## Notes-zhCN: 适用于魔兽世界无限服的现代化聊天、关键词、防刷屏与拾取过滤插件，内置独立设置界面。
 ## Notes-zhTW: 適用於魔獸世界無限服的現代化聊天、關鍵詞、防洗頻與拾取過濾插件，內建獨立設定介面。
 ## Author: Rutenioum
-## Version: 1.1.3
+## Version: 1.2.0
 ## IconTexture: Interface\AddOns\EnhancedChatFilterForever\Media\ECFIcon
 ## Category-enUS: Chat
 ## Category-zhCN: 聊天

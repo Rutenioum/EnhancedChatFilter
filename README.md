@@ -1,6 +1,6 @@
 # EnhancedChatFilter Forever
 
-Version: `1.1.3` (SemVer) · Game: World of Warcraft Forever (`Interface 16001`) · Locales: `enUS` / `zhCN` / `zhTW`
+Version: `1.2.0` (SemVer) · Game: World of Warcraft Forever (`Interface 16001`) · Locales: `enUS` / `zhCN` / `zhTW`
 
 Modern standalone chat, keyword, anti-spam, and loot filter for World of Warcraft Forever, with zero AceGUI/AceConfig dependency.
 
@@ -17,7 +17,13 @@ Modern standalone chat, keyword, anti-spam, and loot filter for World of Warcraf
 
 ---
 
-## v1.1.3 使用说明 / Quick guide
+## v1.2.0 使用说明 / Quick guide
+
+**合并消息内重复内容** 默认开启，可在「常规过滤 → 防刷屏设置」关闭。公共频道、说话和喊话中，连续重复的短语或相同链接只显示一份。例如 `25H奥杜尔来奶萨来奶萨来奶萨` 显示为 `[简] 25H奥杜尔来奶萨`。纯数字、纯标点和短消息受到保护。可在关键词页的规则测试框预览。
+
+此功能只处理已放行的消息，沿用频道矩阵的「重复」列和关系豁免。自己、GM、开发者的发言保持原样。精简不增加拦截计数。单人重复过滤和消息内合并可以分别开关。
+
+**Collapse repeated text** is on by default under General → Anti-Spam. Adjacent repeated phrases or identical links in a single public channel, Say or Yell message appear once with a `[Trim]` prefix. The feature respects the Repeats column and relationship exemptions. Shortened messages do not count as blocked. Preview the result in the keyword rule tester.
 
 | 入口 | 用途 |
 | --- | --- |

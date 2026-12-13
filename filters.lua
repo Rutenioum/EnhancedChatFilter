@@ -314,6 +314,153 @@ local function ECFfilter(event,msg,player,flags,isExempt,isTrusted)
 	end
 end
 
+-- Keep byte offsets into the original text so the first copy retains its spacing.
+local function ReadCodepoint(text, pos)
+	local first = text:byte(pos)
+	if first < 128 then return first, 1 end
+	if first < 194 or first > 244 then return nil, 1 end
+	local size = first < 224 and 2 or first < 240 and 3 or 4
+	local code = first % (2 ^ (7 - size))
+	for i = 1, size - 1 do
+		local byte = text:byte(pos+i)
+		if not byte or byte < 128 or byte > 191 then return nil, 1 end
+		code = code * 64 + byte - 128
+	end
+	if (size == 3 and code < 2048) or (size == 4 and code < 65536)
+		or (code >= 0xD800 and code <= 0xDFFF) or code > 0x10FFFF then return nil, 1 end
+	return code, size
+end
+
+-- Positive letter ranges keep digits, punctuation and pictographs out of the guard.
+local function IsLetter(c)
+	return (c >= 65 and c <= 90) or (c >= 97 and c <= 122)
+		or (c >= 0xC0 and c <= 0x2AF and c ~= 0xD7 and c ~= 0xF7)
+		or (c >= 0x391 and c <= 0x3A9) or (c >= 0x3B1 and c <= 0x3C9)
+		or (c >= 0x400 and c <= 0x481) or (c >= 0x3041 and c <= 0x3096)
+		or (c >= 0x30A1 and c <= 0x30FA) or (c >= 0x3400 and c <= 0x4DBF)
+		or (c >= 0x4E00 and c <= 0x9FFF) or (c >= 0xAC00 and c <= 0xD7A3)
+		or (c >= 0xFF21 and c <= 0xFF3A) or (c >= 0xFF41 and c <= 0xFF5A)
+		or (c >= 0x20000 and c <= 0x2FA1F)
+end
+
+local function SameWindow(chars, start, width)
+	for i = start, start + width - 1 do
+		if chars[i] ~= chars[i+width] then return false end
+	end
+	return true
+end
+
+local function CollapsePass(text)
+	local chars, ends, seen = {}, {}, {}
+	local pos, unique, lastLetter = 1, 0, 0
+	local letters = {}
+	while pos <= #text do
+		local code, size = ReadCodepoint(text, pos)
+		if not code then return text end
+		if code ~= 32 and code ~= 0x3000 then
+			local i = #chars + 1
+			chars[i], ends[i] = code, pos + size - 1
+			if not seen[code] then seen[code], unique = true, unique + 1 end
+			if IsLetter(code) then lastLetter = i end
+			letters[i] = lastLetter
+		end
+		pos = pos + size
+	end
+	local n = #chars
+	if n < 6 or lastLetter == 0 or unique > n * 0.72 then return text end
+
+	local pieces, start, keep = {}, 1, 1
+	while start <= n - 5 do
+		local nextStart = start + 1
+		for width = min(60, math.floor((n-start+1)/2)), 3, -1 do
+			if letters[start+width-1] < start then break end
+			if chars[start] == chars[start+width] and SameWindow(chars, start, width) then
+				local finish = start + 2 * width - 1
+				while finish + width <= n and SameWindow(chars, finish-width+1, width) do
+					finish = finish + width
+				end
+				pieces[#pieces+1] = text:sub(keep, ends[start+width-1])
+				keep, nextStart = ends[finish]+1, finish+1
+				break
+			end
+		end
+		start = nextStart
+	end
+	if keep == 1 then return text end
+	pieces[#pieces+1] = text:sub(keep)
+	return tconcat(pieces)
+end
+
+local function CollapseTextSegment(text)
+	for pass = 1, 3 do
+		if #text < 6 then break end
+		local shorter = CollapsePass(text)
+		if shorter == text then break end
+		text = shorter
+	end
+	return text
+end
+
+local controlEnds = {T = "|t", A = "|a", K = "|k"}
+local function ReadEscape(msg, pos)
+	local kind = msg:sub(pos+1, pos+1)
+	if kind == "|" or kind == "n" or kind == "r" then return pos+1 end
+	if controlEnds[kind] then
+		local _, finish = msg:find(controlEnds[kind], pos+2, true)
+		return finish
+	end
+	local colorEnd
+	if kind == "c" then
+		local _, finish = msg:find("^|c%x%x%x%x%x%x%x%x", pos)
+		if not finish then _, finish = msg:find("^|cn[%w_]+:", pos) end
+		if not finish then return end
+		colorEnd = finish
+		pos = finish+1
+		if msg:sub(pos,pos+1) ~= "|H" then return colorEnd end
+	elseif kind ~= "H" then
+		return
+	end
+	local _, label = msg:find("|h", pos+2, true)
+	if not label then return end
+	local _, finish = msg:find("|h", label+1, true)
+	if not finish then return end
+	if colorEnd then
+		if msg:sub(finish+1,finish+2) ~= "|r" then return colorEnd end
+		finish = finish+2
+	end
+	return finish, true
+end
+
+function B:CollapseRepeatedSegments(msg)
+	if not self:IsReadable(msg) or type(msg) ~= "string" or #msg < 12 then return false, msg end
+	if not msg:find("|", 1, true) then
+		local result = CollapseTextSegment(msg)
+		return result ~= msg, result
+	end
+
+	-- Stream protected tokens. Delay whitespace until the next link is known.
+	local parts, pos, previousLink = {}, 1, nil
+	while pos <= #msg do
+		local pipe = msg:find("|", pos, true)
+		local text = msg:sub(pos, pipe and pipe-1 or #msg)
+		if not pipe then
+			parts[#parts+1] = CollapseTextSegment(text)
+			break
+		end
+		local finish, link = ReadEscape(msg, pipe)
+		if not finish then return false, msg end
+		local token = msg:sub(pipe, finish)
+		if not (link and token == previousLink and text:gsub("　", ""):match("^%s*$")) then
+			parts[#parts+1] = CollapseTextSegment(text)
+			parts[#parts+1] = token
+		end
+		previousLink = link and token or nil
+		pos = finish+1
+	end
+	local result = tconcat(parts)
+	return result ~= msg, result
+end
+
 -- Read-only evaluation for the UI rule tester (no side effects on stats/history/repeat cache)
 function B:EvaluateMessagePreview(msg)
 	if type(msg) ~= "string" or msg == "" then return false end
@@ -354,7 +501,12 @@ function B:EvaluateMessagePreview(msg)
 		end
 	end
 
-	return false, nil, nil, count > 0 and lesserKeywords or nil
+	local rewritten
+	if db.enableMergeRepeat then
+		local changed, text = self:CollapseRepeatedSegments(msg)
+		if changed then rewritten = text end
+	end
+	return false, nil, nil, count > 0 and lesserKeywords or nil, rewritten
 end
 
 local function RecordBlockedHistory(player, guid, msg, event, reason, reasonType, matchedKeywords)
@@ -382,13 +534,14 @@ local function RecordBlockedHistory(player, guid, msg, event, reason, reasonType
 	end
 end
 
-local prevLineID, prevEvent, filterResult
-local function PreECFfilter(self,event,msg,player,language,_,_,flags,_,_,_,_,lineID,guid)
+local prevLineID, prevEvent, filterResult, filterRewrittenMsg
+local function PreECFfilter(self, event, msg, ...)
 	if C:IsPaused() then return end
+	local player, language, _, _, flags, _, _, _, _, lineID, guid = ...
 	if not B:IsReadable(msg, player, language, flags, lineID, guid) then return end
 	-- With multiple chat tabs one msg can trigger filters multiple times and repeatFilter will return wrong result
 	if not lineID or lineID ~= prevLineID or event ~= prevEvent then
-		prevLineID, prevEvent = lineID, event
+		prevLineID, prevEvent, filterResult, filterRewrittenMsg = lineID, event, nil, nil
 
 		player = Ambiguate(player, "none")
 		if not availableLanguages[language] and C.db.enableLanguage then
@@ -413,9 +566,16 @@ local function PreECFfilter(self,event,msg,player,language,_,_,flags,_,_,_,_,lin
 				blockedMsgs[result] = blockedMsgs[result] + 1
 			end
 			RecordBlockedHistory(player, guid, msg, event, reason, reasonType, keys)
+		elseif C.db.enableMergeRepeat and not exempt and player ~= playerName and player ~= ""
+			and flags ~= "GM" and flags ~= "DEV"
+			and (event == "CHAT_MSG_CHANNEL" or event == "CHAT_MSG_SAY" or event == "CHAT_MSG_YELL")
+			and C:IsChannelRuleEnabled(EVENT_CHANNEL_GROUP[event], "repeat") then
+			local changed, text = B:CollapseRepeatedSegments(msg)
+			if changed then filterRewrittenMsg = L["MergeRepeatPrefix"] .. text end
 		end
 	end
-	return filterResult
+	if filterResult then return true end
+	if filterRewrittenMsg then return false, filterRewrittenMsg, ... end
 end
 
 -- MonsterSayFilter

@@ -776,6 +776,7 @@ local function BuildGeneralPage(parent)
 	AddSectionCard(L["RepeatOptions"], {
 		{key = "enableRepeat", title = L["RepeatFilter"], subtitle = L["SubRepeatFilter"], tooltip = L["RepeatFilterTooltips"]},
 		{key = "enableCrossRepeat", title = L["Cross"], subtitle = L["CrossHint"], tooltip = L["CrossHint"]},
+		{key = "enableMergeRepeat", title = L["MergeRepeat"], subtitle = L["SubMergeRepeat"], tooltip = L["MergeRepeatTooltip"]},
 	})
 
 	local function Card(title, height)
@@ -820,7 +821,7 @@ local function BuildGeneralPage(parent)
 			box:SetWidth(24)
 			box:SetPoint("TOPLEFT", x+16, top)
 			cells[#cells+1] = function()
-				local enabled = rule ~= "repeat" or C.db.enableRepeat
+				local enabled = rule ~= "repeat" or C.db.enableRepeat or C.db.enableMergeRepeat
 				box:SetChecked(C:IsChannelRuleEnabled(group, rule))
 				box:EnableMouse(enabled)
 				box:SetAlpha(enabled and 1 or 0.35)
@@ -1132,6 +1133,9 @@ local function BuildKeywordsPage(parent)
 		if res.blocked then
 			testResult:SetTextColor(COLORS.danger[1], COLORS.danger[2], COLORS.danger[3], 1)
 			testResult:SetText(format(L["RuleTesterBlocked"], res.reason or ""))
+		elseif res.rewritten then
+			testResult:SetTextColor(COLORS.cyan[1], COLORS.cyan[2], COLORS.cyan[3], 1)
+			testResult:SetText(format(L["RuleTesterMerged"], res.rewritten))
 		elseif res.matchedKeywords and #res.matchedKeywords > 0 then
 			testResult:SetTextColor(COLORS.accent[1], COLORS.accent[2], COLORS.accent[3], 1)
 			testResult:SetText(format(L["RuleTesterPartialLesser"], #res.matchedKeywords, res.threshold, tconcat(res.matchedKeywords, ", ")))

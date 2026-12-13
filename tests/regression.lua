@@ -135,7 +135,7 @@ local function setup(modern, saved, noLibs, failRegistration, withUI, locale, re
  env.C_AddOns = {
   GetAddOnMetadata = function(_, field)
    if field == 'Title' then return 'EnhancedChatFilter Forever' end
-   if field == 'Version' then return '1.1.3' end
+   if field == 'Version' then return '1.2.0' end
   end,
  }
  env.C_CVar = {GetCVar = function(key)
@@ -202,7 +202,7 @@ local function setup(modern, saved, noLibs, failRegistration, withUI, locale, re
  local function chat(e,msg,id,guid,player)
   return filters[e]({},e,msg,player or 'Other','Common','', '', '',0,0,'',0,id,guid or 'Player-other',0)
  end
- return ns[3],chat,env,timers,output,fire
+ return ns[3],chat,env,timers,output,fire,ns[1]
 end
 
 -- Core filter & persistence tests
@@ -483,8 +483,8 @@ end)
 test('display name and SemVer version formatting', function()
  local c = setup()
  assert(c:GetDisplayName() == 'EnhancedChatFilter Forever')
- assert(c:GetVersion() == '1.1.3')
- assert(c:FormatVersion() == 'v1.1.3')
+ assert(c:GetVersion() == '1.2.0')
+ assert(c:FormatVersion() == 'v1.2.0')
 end)
 test('enUS acts as default fallback locale on English clients', function()
  local env = setmetatable({GetLocale = function() return 'enUS' end}, {__index = _G})
@@ -873,6 +873,144 @@ test('system input has fixed border, blank area focus and scroll reset',function
   if w.parent==holder.parent and w._kind=='Button' and w:GetWidth()==64 then w:GetScript('OnClick')(w) end
  end
  assert(c.db.systemWordList.gamma and input:GetText()=='' and scroll:GetVerticalScroll()==0)
+end)
+
+test('merge defaults, migration and independent switch',function()
+ local c=setup(false,{enableRepeat=false})
+ assert(c.db.enableMergeRepeat and not c.db.enableRepeat)
+ assert(setup(false,{enableMergeRepeat='oops'}).db.enableMergeRepeat)
+ local off,chat=setup(false,{enableMergeRepeat=false})
+ assert(not off.db.enableMergeRepeat and not off:TestMessage('来奶萨来奶萨').rewritten)
+ assert(select(2,chat('CHAT_MSG_CHANNEL','来奶萨来奶萨',1))==nil)
+end)
+
+test('collapse consecutive phrases with space variants and intact suffixes',function()
+ local c=setup()
+ for input,expected in pairs({
+  ['25H奥杜尔来奶萨来奶萨来奶萨']='25H奥杜尔来奶萨',
+  ['全通来T 全通来T 全通来T']='全通来T',
+  ['来奶萨　来奶萨 来奶萨 速进']='来奶萨 速进',
+  ['Need healer Need healer now']='Need healer now',
+  ['找坦克找坦克，来奶萨来奶萨！']='找坦克，来奶萨！',
+  ['😀組隊中組隊中🚀']='😀組隊中🚀',
+  ['abcdefabcdefabcdefabcdef']='abcdef',
+ }) do
+  local result=c:TestMessage(input)
+  assert(not result.blocked and result.rewritten==expected,input..' -> '..tostring(result.rewritten))
+ end
+ assert(c.sessionBlockedCount==0 and #c.blockedHistory==0)
+end)
+
+test('protect short messages, prices, punctuation, emoji and malformed bytes',function()
+ local _,_,_,_,_,_,base=setup()
+ for _,s in ipairs({'收购 1000000G','888888888888888','１２３１２３','++++++','------++++++------++++++','！！！？？？！！！？？？',
+  '哈哈','哈哈哈哈','abcabc','😊😊😊😊😊😊','Hello 👩‍🚀 今天好','\255abcdefabcdef','|Hitem:123|h[abcabcabcabc]','|Tmissingabcdefabcdef'}) do
+  local changed,text=base:CollapseRepeatedSegments(s)
+  assert(not changed and text==s,s)
+ end
+ local secret={secret=true}
+ local changed,text=base:CollapseRepeatedSegments(secret)
+ assert(not changed and text==secret)
+end)
+
+test('deduplicate only byte-identical adjacent whole links',function()
+ local c=setup()
+ local link='|Hitem:12345:0:0:0:0|h[紫剑]|h'
+ for _,s in ipairs({link,'|cffa335ee'..link..'|r','|cnITEM_EPIC_COLOR:'..link..'|r'}) do
+  assert(c:TestMessage('出售 '..s..' '..s..'　'..s..' 100G').rewritten=='出售 '..s..' 100G')
+  assert(not c:TestMessage(s..' 和 '..s).rewritten)
+  assert(not c:TestMessage(s..s:gsub('12345','12346')).rewritten)
+ end
+end)
+
+test('keep control sequences and link display names intact',function()
+ local c=setup()
+ local controls='|Tfoofoofoofoo:16|t|Abarbarbarbar|a|Kabcabcabcabc|k|n||'
+ local link='|Hspell:123|h[来奶萨来奶萨]|h'
+ local text=controls..link..'|cff00ff00来奶萨来奶萨|r'
+ assert(c:TestMessage(text).rewritten==controls..link..'|cff00ff00来奶萨|r')
+ assert(not c:TestMessage('来奶萨|n来奶萨').rewritten)
+end)
+
+test('chat returns every argument and reuses only matching line and event',function()
+ local c,_,env,_,_,_,base=setup()
+ local calls,original=0,base.CollapseRepeatedSegments
+ function base:CollapseRepeatedSegments(s)
+  calls=calls+1
+  return original(self,s)
+ end
+ local function pack(...) return {n=select('#',...),...} end
+ local args=pack('Other-Realm','Common',nil,'channel','',0,7,'test',0,0,'Player-other',false,nil,42,'end',nil)
+ for i=1,2 do
+  args[15]='window'..i
+  local out=pack(env.filters.CHAT_MSG_CHANNEL({},'CHAT_MSG_CHANNEL','来奶萨来奶萨',unpack(args,1,args.n)))
+  assert(out.n==args.n+2 and out[1]==false and out[2]=='[|cff55ccf0简|r] 来奶萨')
+  for j=1,args.n do assert(out[j+2]==args[j],j) end
+ end
+ assert(calls==1 and c.sessionBlockedCount==0 and #c.blockedHistory==0)
+ assert(select(2,env.filters.CHAT_MSG_WHISPER({},'CHAT_MSG_WHISPER','来奶萨来奶萨',unpack(args,1,args.n)))==nil)
+end)
+
+test('merge follows repeat column even when same-player filtering is off',function()
+ local c,chat=setup()
+ c.db.enableRepeat=false
+ local s='来奶萨来奶萨'
+ for i,event in ipairs({'CHAT_MSG_CHANNEL','CHAT_MSG_SAY','CHAT_MSG_YELL'}) do
+  assert(select(2,chat(event,s,i)))
+ end
+ c.db.channelMatrix.say['repeat']=false
+ assert(select(2,chat('CHAT_MSG_YELL',s,4))==nil)
+ c.db.channelMatrix.channel['repeat']=false
+ assert(select(2,chat('CHAT_MSG_CHANNEL',s,5))==nil)
+ for i,event in ipairs({'CHAT_MSG_EMOTE','CHAT_MSG_PARTY','CHAT_MSG_RAID','CHAT_MSG_WHISPER','CHAT_MSG_INSTANCE_CHAT'}) do
+  assert(select(2,chat(event,s,i+10))==nil)
+ end
+end)
+
+test('merge excludes self, staff, exempt relationships and paused chat',function()
+ local c,chat,env=setup()
+ c.db.enableRepeat=false
+ c.db.exemptions.guild,c.db.exemptions.group=true,true
+ local s='来奶萨来奶萨'
+ for i,id in ipairs({'friend','guild','group'}) do
+  assert(select(2,chat('CHAT_MSG_SAY',s,i,'Player-'..id))==nil)
+ end
+ assert(select(2,chat('CHAT_MSG_SAY',s,4,nil,'Self'))==nil)
+ for i,flag in ipairs({'GM','DEV'}) do
+  assert(select(2,env.filters.CHAT_MSG_SAY({},'CHAT_MSG_SAY',s,'Other','Common','','',flag,0,0,'',0,10+i,'Player-other'))==nil)
+ end
+ c:SetPaused(true)
+ assert(select(2,chat('CHAT_MSG_SAY',s,20))==nil)
+end)
+
+test('filter before merge and keep original blocked text',function()
+ local c,chat=setup()
+ local s='来奶萨来奶萨'
+ c:AddBlackWord(s)
+ assert(chat('CHAT_MSG_SAY',s,1)==true and not c:TestMessage(s).rewritten)
+ assert(c.blockedHistory[1].msg==s and c.sessionBlockedCount==1)
+ c:ClearBlackWords()
+ assert(select(2,chat('CHAT_MSG_SAY',s,2)))
+ assert(chat('CHAT_MSG_SAY',s,3)==true)
+ assert(c.blockedHistory[1].reasonType=='repeat' and c.blockedHistory[1].msg==s and c.sessionBlockedCount==2)
+end)
+
+test('live rule tester shows shortened text without logging',function()
+ local c,_,env=setup()
+ assert(c:ShowUI('keywords'))
+ for _,w in ipairs(env.widgets) do
+  if w._kind=='EditBox' and w:GetWidth()==460 and w._onChanged then
+   w:SetText('来奶萨来奶萨')
+   w._onChanged(w,w:GetText())
+  end
+ end
+ for _,label in ipairs(env.labels) do
+  if label:GetText()=='放行（已精简重复内容：来奶萨）' then
+   assert(c.sessionBlockedCount==0)
+   return
+  end
+ end
+ error('missing shortened preview')
 end)
 
 print(string.format('%d/%d passed',total-failures,total))

@@ -34,6 +34,7 @@ local defaults = {
 	enableMSF = false, -- Monster Say Filter
 	enableAggressive = false, -- Aggressive Filter
 	enableRepeat = true, -- repeatFilter
+	enableMergeRepeat = true,
 	enableInvite = false, -- block invite from strangers
 	enableLanguage = false, -- block other languages, like common/orcish
 	enableCommunity = false, -- block community invite
@@ -143,7 +144,7 @@ B:AddInitScript(function()
 		if C.db[k] == nil then C.db[k] = CopyDefaults(v) end
 	end
 	local db = C.db
-	for _, key in ipairs({"enableSymbolFilter", "enableSystemFilter", "enableUIErrorsFilter", "enableCrossRepeat", "blackWordFilterGroup", "repeatFilterGroup"}) do
+	for _, key in ipairs({"enableSymbolFilter", "enableSystemFilter", "enableUIErrorsFilter", "enableCrossRepeat", "enableMergeRepeat", "blackWordFilterGroup", "repeatFilterGroup"}) do
 		if type(db[key]) ~= "boolean" then db[key] = defaults[key] end
 	end
 	local function repair(target, template)
@@ -451,12 +452,13 @@ function C:TestMessage(msg)
 	if not B.EvaluateMessagePreview then
 		return {blocked = false, threshold = C.db and C.db.lesserBlackWordThreshold or 3}
 	end
-	local blocked, reason, reasonType, matchedKeywords = B:EvaluateMessagePreview(msg)
+	local blocked, reason, reasonType, matchedKeywords, rewritten = B:EvaluateMessagePreview(msg)
 	return {
 		blocked = not not blocked,
 		reason = reason,
 		reasonType = reasonType,
 		matchedKeywords = matchedKeywords,
+		rewritten = rewritten,
 		threshold = C.db and C.db.lesserBlackWordThreshold or 3,
 	}
 end
