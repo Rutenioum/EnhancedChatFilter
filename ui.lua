@@ -728,28 +728,6 @@ local function BuildGeneralPage(parent)
 	scrollBar:SetPoint("BOTTOMRIGHT", 0, 0)
 
 	local y = 0
-	-- Summary bar
-	local summary = _G.CreateFrame("Frame", nil, content)
-	summary:SetPoint("TOPLEFT", 0, y)
-	summary:SetSize(548, 52)
-	SetFlatBackdrop(summary, COLORS.cardBg, COLORS.border)
-
-	local statFilters = CreateLabel(summary, "", "GameFontHighlight", COLORS.text)
-	statFilters:SetPoint("LEFT", 16, 0)
-
-	local statKeywords = CreateLabel(summary, "", "GameFontHighlight", COLORS.text)
-	statKeywords:SetPoint("LEFT", 164, 0)
-
-	local statBlocked = CreateLabel(summary, "", "GameFontHighlight", COLORS.cyan)
-	statBlocked:SetPoint("LEFT", 284, 0)
-
-	local jumpLogBtn = CreateButton(summary, L["ViewBlockedLog"], 110, 26, "primary", function()
-		ui:SelectTab("log")
-	end)
-	jumpLogBtn:SetPoint("RIGHT", -12, 0)
-
-	y = y - 62
-
 	local rows = {}
 	local function AddSectionCard(title, items)
 		local cardHeight = 32
@@ -905,10 +883,6 @@ local function BuildGeneralPage(parent)
 	end)
 
 	function page:Refresh()
-		local stats = C:GetGeneralStats()
-		statFilters:SetText(format(L["SummaryEnabledFilters"], stats.enabledFilters, stats.totalFilters))
-		statKeywords:SetText(format(L["SummaryKeywords"], stats.keywordCount))
-		statBlocked:SetText(format(L["SummaryBlocked"], FormatBlockedCount(stats.blockedCount)))
 		for key, row in pairs(rows) do
 			row:SetChecked(C:GetSetting(key))
 		end
@@ -1938,8 +1912,6 @@ function C:OnBlockedHistoryUpdated()
 		RefreshHeaderAndSidebar()
 		if ui.activeTab == "log" and ui.pages.log then
 			ui.pages.log:Refresh(true)
-		elseif ui.activeTab == "general" and ui.pages.general then
-			ui.pages.general:Refresh()
 		end
 	end
 	if _G.C_Timer and _G.C_Timer.After then

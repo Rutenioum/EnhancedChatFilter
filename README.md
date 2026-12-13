@@ -12,7 +12,7 @@ Modern standalone chat, keyword, anti-spam, and loot filter for World of Warcraf
 - **关键词过滤 / Keyword Management**：统一单条与批量录入（中英文逗号、分号、换行），支持普通词、次级关键词（可配阈值 2–5）与 Lua 模式（正则）、分类筛选、实时搜索、一键删除、独立导入导出弹窗，以及**内置实时规则测试框**。
 - **防刷屏与聊天净化 / Anti-Spam & Chat Cleanup**：重复消息过滤（比对最近 30 条发言 + 公共频道 0.6 秒连发拦截）、忙碌玩家、NPC 重复说话、陌生种族语言、成就合并、团队警报/任务通告与可选额外过滤器。
 - **拾取过滤 / Loot Filter**：5 档品质直观选择；支持直接**拖放背包物品**、`Shift+点击` 物品/货币链接、粘贴链接或输入 ID，显示图标与原生悬停提示。
-- **实时拦截日志 / Live 500-Entry Log**：标题栏和首页显示本次登录或重载界面以来的累计聊天拦截量。清空日志保留累计数。日志角标显示当前保留的记录数，可浏览最近 500 条被屏蔽记录（职业色、原因分类、搜索、悬停看全文），打开窗口自动实时刷新，支持单词直接停用、多词选择停用，关键词页可恢复。
+- **实时拦截日志 / Live 500-Entry Log**：标题栏显示本次登录或重载界面以来的累计聊天拦截量。清空日志保留累计数。日志角标显示当前保留的记录数，可浏览最近 500 条被屏蔽记录（职业色、原因分类、搜索、悬停看全文），打开窗口自动实时刷新，支持单词直接停用、多词选择停用，关键词页可恢复。
 - **快捷入口 / Quick Access**：小地图盾牌图标左键切换设置窗口，支持收纳插件；聊天命令 `/ecf`（`/ecf kw`、`/ecf loot`、`/ecf log`）。
 
 ---
@@ -29,7 +29,7 @@ Modern standalone chat, keyword, anti-spam, and loot filter for World of Warcraf
 
 首次升级会把旧版组队规则迁移到小队、团队及副本频道。团队标记过多过滤默认开启。陌生人在公共频道、说话、喊话、表情或密语中发送的单条消息，包含至少 2 个团队标记时会被拦截。八种标记合计，重复也算，例如 {rt1}{rt1} 和 {rt2}{rt6}。普通标点不计入，好友、公会成员和当前队友豁免。跨玩家去重默认关闭，启用后在公共频道、说话、喊话间比较归一化内容，默认窗口 15 秒，可调 5–60 秒，每次重复刷新计时。少于 6 字节的内容和“进组”放行。日志记录被过滤的熟人消息及陌生语言，保留最近 500 条。
 
-The header and General tab count all chat blocks since login or UI reload. Clearing the 500-entry log preserves this total.
+The header counts all chat blocks since login or UI reload. Clearing the 500-entry log preserves this total.
 
 Use `/ecf pause` to suspend filtering for this session, `/ecf sys` to manage system and error text, and `/ecf bubble` to cycle bubble modes. In General, configure channel rules and exemptions. The raid marker filter defaults to blocking messages from strangers with at least two markers, including repeated markers. Ordinary punctuation does not count. Cross-player duplicate filtering is opt-in. Disable a keyword from the log and re-enable it in Keywords.
 

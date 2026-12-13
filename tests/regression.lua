@@ -256,7 +256,7 @@ test('session total is independent of retained history and resets on reload',fun
  assert(fresh:GetGeneralStats().blockedCount==0)
 end)
 
-test('header and summary group thousands while log badge uses retained size',function()
+test('header groups thousands while log badge uses retained size',function()
  local c,chat,env,timers=setup()
  c.db.blackWordList.SPAM={}
  for i=1,1000 do chat('CHAT_MSG_CHANNEL','spam',i) end
@@ -266,12 +266,15 @@ test('header and summary group thousands while log badge uses retained size',fun
   error('missing label '..text)
  end
  local header=findLabel('本次已拦截：1,000 条')
- local summary=findLabel('本次拦截：1,000 条')
+ local totals=0
+ for _,label in ipairs(env.labels) do
+  if tostring(label:GetText()):find('1,000',1,true) then totals=totals+1 end
+ end
+ assert(totals==1)
  local badge=findLabel('500')
  c:ClearBlockedHistory()
  timers[#timers]()
  assert(badge:GetText()=='0' and header:GetText()=='本次已拦截：1,000 条')
- assert(summary:GetText()=='本次拦截：1,000 条')
  chat('CHAT_MSG_CHANNEL','spam',1001)
  timers[#timers]()
  assert(header:GetText()=='本次已拦截：1,001 条' and badge:GetText()=='1')

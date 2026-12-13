@@ -273,16 +273,7 @@ function C:SetSetting(key, value)
 	end
 end
 
-local GENERAL_FILTER_KEYS = {
-	"enableDND", "enableCFA", "enableMSF", "enableLanguage", "enableSymbolFilter", "enableAggressive", "enableCrossRepeat",
-	"enableRepeat", "enableInvite", "enableCommunity", "addonRAF", "addonQRF",
-}
-
 function C:GetGeneralStats()
-	local enabledFilters = 0
-	for _, key in ipairs(GENERAL_FILTER_KEYS) do
-		if C.db and C.db[key] then enabledFilters = enabledFilters + 1 end
-	end
 	local disabled = 0
 	local keywordCount, lesserCount, regexCount = 0, 0, 0
 	if C.db and C.db.blackWordList then
@@ -294,8 +285,6 @@ function C:GetGeneralStats()
 		end
 	end
 	return {
-		enabledFilters = enabledFilters,
-		totalFilters = #GENERAL_FILTER_KEYS,
 		keywordCount = keywordCount,
 		enabledKeywordCount = keywordCount - disabled, disabledKeywordCount = disabled,
 		lesserCount = lesserCount,
