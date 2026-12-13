@@ -677,6 +677,15 @@ end
 local function RefreshHeaderAndSidebar()
 	if not ui.frame then return end
 	local stats = C:GetGeneralStats()
+	if ui.pause then
+		ui.pause:SetLabel(C.paused and "|cffff8844"..L["Paused"].."|r" or L["Pause"])
+		SetBorderColor(ui.pause, C.paused and COLORS.danger or COLORS.border)
+	end
+	if ui.navBadges.system then
+		local count = 0
+		for _ in pairs(C.db.systemWordList) do count = count + 1 end
+		ui.navBadges.system:SetText(tostring(count))
+	end
 	if ui.headerBadge then
 		ui.headerBadge:SetText(format(L["SessionBlockedBadge"], stats.blockedCount))
 	end
@@ -773,13 +782,84 @@ local function BuildGeneralPage(parent)
 		{key = "enableCFA", title = L["Achievement"], subtitle = L["SubAchievement"], tooltip = L["AchievementFilterTooltip"]},
 		{key = "enableMSF", title = L["MonsterSay"], subtitle = L["SubMonsterSay"], tooltip = L["MonsterSayFilterTooltip"]},
 		{key = "enableLanguage", title = L["BlockOtherLanguages"], subtitle = L["SubOtherLanguages"], tooltip = L["BlockOtherLanguagesTooltip"]},
+		{key = "enableSymbolFilter", title = L["Symbols"], subtitle = L["SymbolHint"], tooltip = L["SymbolHint"]},
 		{key = "enableAggressive", title = L["Aggressive"], subtitle = L["SubAggressive"], tooltip = L["AggressiveTooltip"], dangerTag = L["HighFalsePositiveTag"]},
 	})
 
 	AddSectionCard(L["RepeatOptions"], {
 		{key = "enableRepeat", title = L["RepeatFilter"], subtitle = L["SubRepeatFilter"], tooltip = L["RepeatFilterTooltips"]},
-		{key = "repeatFilterGroup", title = L["FilterGroup"], subtitle = L["SubRepeatGroup"], tooltip = L["FilterGroupTooltips"], indent = 22},
+		{key = "enableCrossRepeat", title = L["Cross"], subtitle = L["CrossHint"], tooltip = L["CrossHint"]},
 	})
+
+	local function Card(title, height)
+		local card = _G.CreateFrame("Frame", nil, content)
+		card:SetSize(548, height)
+		card:SetPoint("TOPLEFT", 0, y)
+		SetFlatBackdrop(card, COLORS.cardBg, COLORS.borderDim)
+		CreateLabel(card, title, "GameFontNormal", COLORS.accent):SetPoint("TOPLEFT", 14, -12)
+		y = y - height - 10
+		return card
+	end
+
+	local window = Card(L["Window"], 40)
+	local seconds = CreateLabel(window, "", "GameFontHighlight", COLORS.text)
+	seconds:SetPoint("RIGHT", -56, 0)
+	local function Step(delta, x)
+		local button = CreateButton(window, delta > 0 and "+" or "-", 24, 24, "default", function()
+			C:SetSetting("crossRepeatWindow", C.db.crossRepeatWindow + delta)
+		end)
+		button:SetPoint("RIGHT", x, 0)
+		return button
+	end
+	local minus, plus = Step(-1, -108), Step(1, -12)
+	local matrixTop = -y
+	local matrix = Card(L["Matrix"], 208)
+	function page:JumpToChannels()
+		sf:SetVerticalScroll(matrixTop)
+		scrollBar:SetValue(matrixTop)
+	end
+	local cells = {}
+	for col, rule in ipairs({"keyword", "repeat"}) do
+		local x = 100 + col * 130
+		CreateLabel(matrix, L["Rule_"..rule], "GameFontNormal", COLORS.text):SetPoint("TOPLEFT", x, -12)
+		for i, group in ipairs({"channel","say","whisper","party","raid","instance"}) do
+			local top = -34 - (i-1)*28
+			if col == 1 then
+				CreateLabel(matrix, L["Channel_"..group], "GameFontHighlight", COLORS.text):SetPoint("TOPLEFT", 14, top-5)
+			end
+			local box = CreateCompactCheckbox(matrix, "", nil, function(value)
+				C.db.channelMatrix[group][rule] = value
+			end)
+			box:SetWidth(24)
+			box:SetPoint("TOPLEFT", x+16, top)
+			cells[#cells+1] = function()
+				local enabled = rule ~= "repeat" or C.db.enableRepeat
+				box:SetChecked(C:IsChannelRuleEnabled(group, rule))
+				box:EnableMouse(enabled)
+				box:SetAlpha(enabled and 1 or 0.35)
+			end
+		end
+	end
+	local relations = Card(L["Exemptions"], 70)
+	for i, key in ipairs({"friends", "guild", "group"}) do
+		local box = CreateCompactCheckbox(relations, L["Ex_"..key], nil, function(value)
+			C.db.exemptions[key] = value
+		end)
+		box:SetWidth(170)
+		box:SetPoint("TOPLEFT", 14+(i-1)*174, -34)
+		cells[#cells+1] = function() box:SetChecked(C.db.exemptions[key]) end
+	end
+	local bubble = Card(L["Bubble"], 104)
+	for i, mode in ipairs({"off", "city", "all"}) do
+		local pill = CreatePill(bubble, L["Bubble_"..mode], 166, 26, function() C:SetSetting("bubbleMode", mode) end)
+		pill:SetPoint("TOPLEFT", 14+(i-1)*174, -34)
+		cells[#cells+1] = function() pill:SetActive(C.db.bubbleMode == mode) end
+	end
+	local zone = CreateLabel(bubble, "", "GameFontHighlightSmall", COLORS.muted)
+	zone:SetPoint("TOPLEFT", 14, -74)
+	function C:OnBubbleChanged()
+		zone:SetText(format(L["Zone"], self.bubbleZone or "?") .. (self.bubbleHidden and L["Hidden"] or ""))
+	end
 
 	AddSectionCard(L["SectionSocialAddons"], {
 		{key = "enableInvite", title = L["BlockStrangersInvite"], subtitle = L["SubStrangersInvite"], tooltip = L["BlockStrangersInviteTooltip"]},
@@ -822,9 +902,12 @@ local function BuildGeneralPage(parent)
 		for key, row in pairs(rows) do
 			row:SetChecked(C:GetSetting(key))
 		end
-		if rows.repeatFilterGroup then
-			rows.repeatFilterGroup:SetDisabled(not C:GetSetting("enableRepeat"))
-		end
+		for _, update in ipairs(cells) do update() end
+		local n = C.db.crossRepeatWindow
+		seconds:SetText(format(L["Seconds"], n))
+		minus:SetDisabledState(not C.db.enableCrossRepeat or n <= 5)
+		plus:SetDisabledState(not C.db.enableCrossRepeat or n >= 60)
+		C:OnBubbleChanged()
 		UpdateScrollRange()
 		RefreshHeaderAndSidebar()
 	end
@@ -898,10 +981,11 @@ local function BuildKeywordsPage(parent)
 
 	local pills = {}
 	local pillDefs = {
-		{key = "all", width = 64},
-		{key = "normal", width = 64},
-		{key = "lesser", width = 64},
-		{key = "regex", width = 64},
+		{key = "all", width = 56},
+		{key = "normal", width = 56},
+		{key = "lesser", width = 56},
+		{key = "regex", width = 56},
+		{key = "disabled", width = 60},
 	}
 	local pillX = 0
 	for _, def in ipairs(pillDefs) do
@@ -914,7 +998,7 @@ local function BuildKeywordsPage(parent)
 		pillX = pillX + def.width + 4
 	end
 
-	local clearBtn = CreateButton(bar, L["ClearUp"], 50, 26, "danger", function()
+	local clearBtn = CreateButton(bar, L["ClearUp"], 48, 26, "danger", function()
 		ui.confirmModal:ShowConfirm(
 			L["ClearUp"],
 			format(L["DoYouWantToClear"], L["BlackList"]),
@@ -927,12 +1011,12 @@ local function BuildKeywordsPage(parent)
 	end)
 	clearBtn:SetPoint("RIGHT", 0, 0)
 
-	local ioBtn = CreateButton(bar, L["ImportExportBtn"], 74, 26, "default", function()
+	local ioBtn = CreateButton(bar, L["ImportExportBtn"], 72, 26, "default", function()
 		ui.ioModal:OpenModal()
 	end)
 	ioBtn:SetPoint("RIGHT", clearBtn, "LEFT", -6, 0)
 
-	local searchBox = CreateInputBox(bar, 134, 26, L["SearchKeywordsPlaceholder"])
+	local searchBox = CreateInputBox(bar, 126, 26, L["SearchKeywordsPlaceholder"])
 	searchBox:SetPoint("RIGHT", ioBtn, "LEFT", -6, 0)
 	searchBox._onChanged = function(_, text)
 		ui.kwSearch = text or ""
@@ -945,8 +1029,15 @@ local function BuildKeywordsPage(parent)
 		page, 562, 214, 26, L["NoKeywordsYet"],
 		function(row)
 			row.wordFS = CreateLabel(row, "", "GameFontHighlight", COLORS.text)
-			row.wordFS:SetPoint("LEFT", 10, 0)
-			row.wordFS:SetWidth(290)
+			row.toggle = CreateCompactCheckbox(row, "", nil, function(value)
+				C:SetBlackWordEnabled(row._item.key, value)
+				page:RefreshListOnly(true)
+				page:RefreshFooter()
+			end)
+			row.toggle:SetSize(16, 16)
+			row.toggle:SetPoint("LEFT", 8, 0)
+			row.wordFS:SetPoint("LEFT", 32, 0)
+			row.wordFS:SetWidth(266)
 			if row.wordFS.SetWordWrap then row.wordFS:SetWordWrap(false) end
 
 			row.tagFS = CreateLabel(row, "", "GameFontHighlightSmall", COLORS.accent)
@@ -971,7 +1062,9 @@ local function BuildKeywordsPage(parent)
 			row:SetScript("OnLeave", function(self) SetFillColor(self, self._baseBg) end)
 		end,
 		function(row, item)
-			row.wordFS:SetText(item.key)
+			row.toggle:SetChecked(not item.disabled)
+			row.wordFS:SetAlpha(item.disabled and 0.5 or 1)
+			row.wordFS:SetText((item.disabled and "["..L["Disabled"].."] " or "") .. item.key)
 			local tags = {}
 			if item.lesser then tags[#tags + 1] = "|cffffb84d[" .. L["LesserShort"] .. "]|r" end
 			if item.regex then tags[#tags + 1] = "|cffb580ff[" .. L["Regex"] .. "]|r" end
@@ -991,8 +1084,9 @@ local function BuildKeywordsPage(parent)
 	footer:SetPoint("BOTTOMRIGHT", 0, 0)
 	SetFlatBackdrop(footer, COLORS.cardBg, COLORS.borderDim)
 
-	local groupCheck = CreateCompactCheckbox(footer, L["FilterGroup"], L["FilterGroupTooltips"], function(val)
-		C:SetSetting("blackWordFilterGroup", val)
+	local groupCheck = CreateButton(footer, L["ChannelsLink"], 124, 24, "default", function()
+		ui:SelectTab("general")
+		ui.pages.general:JumpToChannels()
 	end)
 	groupCheck:SetSize(124, 24)
 	groupCheck:SetPoint("TOPLEFT", 12, -8)
@@ -1063,7 +1157,6 @@ local function BuildKeywordsPage(parent)
 	testInput._onChanged = UpdateTestResult
 
 	function page:RefreshFooter()
-		groupCheck:SetChecked(C:GetSetting("blackWordFilterGroup"))
 		cleanupCheck:SetChecked(C:GetSetting("autoCleanup"))
 		local thr = C:GetSetting("lesserBlackWordThreshold") or 3
 		threshValFS:SetText(tostring(thr))
@@ -1072,16 +1165,17 @@ local function BuildKeywordsPage(parent)
 		UpdateTestResult()
 	end
 
-	function page:RefreshListOnly()
+	function page:RefreshListOnly(keep)
 		local entries, counts = C:GetBlackWordEntries(ui.kwFilter, ui.kwSearch)
 		pills.all:SetLabel(format("%s(%d)", L["FilterAll"], counts.all))
 		pills.normal:SetLabel(format("%s(%d)", L["FilterNormal"], counts.normal))
 		pills.lesser:SetLabel(format("%s(%d)", L["LesserShort"], counts.lesser))
+		pills.disabled:SetLabel(format("%s(%d)", L["DisabledShort"], counts.disabled))
 		pills.regex:SetLabel(format("%s(%d)", L["Regex"], counts.regex))
 		for k, p in pairs(pills) do p:SetActive(k == ui.kwFilter) end
 		clearBtn:SetDisabledState(counts.all == 0)
 		list:SetEmptyText(ui.kwSearch ~= "" and L["NoSearchMatches"] or L["NoKeywordsYet"])
-		list:SetData(entries, false)
+		list:SetData(entries, keep)
 	end
 
 	function page:Refresh()
@@ -1098,6 +1192,90 @@ local function BuildKeywordsPage(parent)
 		self:Refresh()
 	end
 
+	return page
+end
+
+local function BuildSystemPage(parent)
+	local page = _G.CreateFrame("Frame", nil, parent)
+	page:SetAllPoints()
+	local function Panel(top, height)
+		local panel = _G.CreateFrame("Frame", nil, page)
+		panel:SetSize(562, height)
+		panel:SetPoint("TOPLEFT", 0, top)
+		SetFlatBackdrop(panel, COLORS.cardBg, COLORS.borderDim)
+		return panel
+	end
+	local settings = Panel(0, 68)
+	local checks = {}
+	for i, key in ipairs({"enableSystemFilter", "enableUIErrorsFilter"}) do
+		local check = CreateCompactCheckbox(settings, L[key], nil, function(value) C:SetSetting(key, value) end)
+		check:SetSize(530, 24)
+		check:SetPoint("TOPLEFT", 14, -8-(i-1)*28)
+		checks[key] = check
+	end
+	local add = Panel(-76, 78)
+	local scroller = _G.CreateFrame("ScrollFrame", nil, add)
+	scroller:SetSize(322, 34)
+	scroller:SetPoint("TOPLEFT", 12, -8)
+	scroller:EnableMouseWheel(true)
+	scroller:SetScript("OnMouseWheel", function(self, delta)
+		self:SetVerticalScroll(max(0, min(self:GetVerticalScrollRange(), self:GetVerticalScroll() - delta*16)))
+	end)
+	local input = CreateInputBox(scroller, 322, 34, L["SystemHint"])
+	input:SetMultiLine(true)
+	scroller:SetScrollChild(input)
+	input:SetScript("OnCursorChanged", function(_, _, y, _, height)
+		local offset = scroller:GetVerticalScroll()
+		if -y < offset then scroller:SetVerticalScroll(-y)
+		elseif -y + height > offset + 34 then scroller:SetVerticalScroll(-y + height - 34) end
+	end)
+	local status = CreateLabel(add, L["SystemHelp"], "GameFontHighlightSmall", COLORS.muted)
+	status:SetPoint("BOTTOMLEFT", 12, 10)
+	local function Submit(text)
+		status:SetText(format(L["SystemAdded"], C:AddSystemWords(text)))
+		page:Refresh()
+	end
+	CreateButton(add, L["Add"], 64, 28, "primary", function()
+		Submit(input:GetText())
+		input:SetText("")
+		input:UpdatePlaceholder()
+	end):SetPoint("TOPLEFT", 342, -10)
+	CreateButton(add, L["Presets"], 136, 28, "default", function()
+		Submit(L["SystemPreset"])
+	end):SetPoint("TOPRIGHT", -12, -10)
+	local search = CreateInputBox(page, 460, 26, L["SearchSystem"])
+	search:SetPoint("TOPLEFT", 0, -164)
+	search._onChanged = function() page:Refresh() end
+	local clear = CreateButton(page, L["ClearUp"], 92, 26, "danger", function()
+		ui.confirmModal:ShowConfirm(L["ClearUp"], format(L["DoYouWantToClear"], L["TabSystem"]), function()
+			C.db.systemWordList = {}
+			page:Refresh()
+		end)
+	end)
+	clear:SetPoint("TOPRIGHT", 0, -164)
+	local list = CreateVirtualList(page, 562, 262, 28, L["EmptySystem"], function(row)
+		row.word = CreateLabel(row, "", "GameFontHighlight", COLORS.text)
+		row.word:SetPoint("LEFT", 10, 0)
+		row.word:SetWidth(480)
+		row.word:SetWordWrap(false)
+		CreateButton(row, "×", 24, 20, "danger", function()
+			C.db.systemWordList[row._item] = nil
+			page:Refresh(true)
+		end):SetPoint("RIGHT", -6, 0)
+	end, function(row, word) row.word:SetText(word) end)
+	list.frame:SetPoint("TOPLEFT", 0, -200)
+	function page:Refresh(keep)
+		for key, check in pairs(checks) do check:SetChecked(C.db[key]) end
+		local words, query = {}, (search:GetText() or ""):lower()
+		for word in pairs(C.db.systemWordList) do
+			if word:lower():find(query, 1, true) then words[#words+1] = word end
+		end
+		table.sort(words)
+		clear:SetDisabledState(not next(C.db.systemWordList))
+		list:SetEmptyText(query ~= "" and L["NoSearchMatches"] or L["EmptySystem"])
+		list:SetData(words, keep)
+		RefreshHeaderAndSidebar()
+	end
 	return page
 end
 
@@ -1384,7 +1562,39 @@ local function BuildLogPage(parent)
 	statusFS:SetPoint("RIGHT", 0, 0)
 	statusFS:SetJustifyH("RIGHT")
 
-	local customNotice = nil
+	local customNotice
+	local picker = _G.CreateFrame("Frame", nil, page)
+	picker:SetAllPoints()
+	picker:SetFrameLevel(page:GetFrameLevel()+20)
+	picker:EnableMouse(true)
+	SetFlatBackdrop(picker, {0,0,0,0.72}, COLORS.border)
+	picker:Hide()
+	page:SetScript("OnHide", function() picker:Hide() end)
+	local panel = _G.CreateFrame("Frame", nil, picker)
+	panel:SetSize(360, 280)
+	panel:SetPoint("CENTER", 0, 0)
+	SetFlatBackdrop(panel, COLORS.windowBg, COLORS.accent)
+	CreateLabel(panel, L["ChooseHint"], "GameFontNormal", COLORS.accent):SetPoint("TOPLEFT", 14, -14)
+	local choices = CreateVirtualList(panel, 332, 188, 26, "", function(row)
+		row.box = CreateCompactCheckbox(row, "", nil, function(value)
+			C:SetBlackWordEnabled(row._item, value)
+			page:Refresh(true)
+		end)
+		row.box:SetPoint("LEFT", 6, 0)
+		row.box:SetWidth(300)
+		row.box.label:SetWidth(270)
+		row.box.label:SetWordWrap(false)
+	end, function(row, key)
+		row.box.label:SetText(key)
+		row.box:SetChecked(not C.db.blackWordList[key].disabled)
+	end)
+	choices.frame:SetPoint("TOPLEFT", 14, -40)
+	CreateButton(panel, L["ToKeywords"], 160, 26, "primary", function()
+		picker:Hide()
+		ui:SelectTab("keywords")
+		ui.pages.keywords:FocusSearch("all", "")
+	end):SetPoint("BOTTOMLEFT", 14, 12)
+	CreateButton(panel, L["Close"], 84, 26, "default", function() picker:Hide() end):SetPoint("BOTTOMRIGHT", -14, 12)
 
 	-- 3. Virtualized Log List (full 500 records)
 	local list = CreateVirtualList(
@@ -1403,16 +1613,20 @@ local function BuildLogPage(parent)
 			row.actionBtn = CreateButton(row, "", 82, 20, "default", function()
 				local item = row._item
 				if not item then return end
-				local removable = C:GetEntryRemovableKeyword(item)
-				if removable then
-					C:RemoveBlackWord(removable)
-					customNotice = format(L["LogRemovedKeyword"], removable)
-					page:Refresh(true)
-				elseif item.matchedKeywords and item.matchedKeywords[1] then
-					ui:SelectTab("keywords")
-					if ui.pages.keywords and ui.pages.keywords.FocusSearch then
-						ui.pages.keywords:FocusSearch("lesser", item.matchedKeywords[1])
+				local keys = C:GetEntryActionableKeywords(item)
+				if #keys == 0 then return end
+				if item.matchedKeywords and #item.matchedKeywords > 1 then
+					local all = {}
+					for _, key in ipairs(item.matchedKeywords) do
+						if C.db.blackWordList[key] then all[#all+1] = key end
 					end
+					table.sort(all)
+					choices:SetData(all)
+					picker:Show()
+				else
+					C:SetBlackWordEnabled(keys[1], false)
+					customNotice = format(L["WordDisabled"], keys[1])
+					page:Refresh(true)
 				end
 			end)
 			row.actionBtn:SetPoint("TOPRIGHT", -6, -4)
@@ -1428,7 +1642,7 @@ local function BuildLogPage(parent)
 					local color = classColor and classColor.colorStr or "ffffffff"
 					_G.GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
 					_G.GameTooltip:SetText(format("|c%s%s|r  |cffaaaaaa(%s)|r", color, item.player or "", C:FormatTimeAgo(item.time)))
-					_G.GameTooltip:AddLine(item.reason or "[未知]", 1.0, 0.72, 0.25, true)
+					_G.GameTooltip:AddLine(item.reason or L["ReasonUnknown"], 1.0, 0.72, 0.25, true)
 					_G.GameTooltip:AddLine(fullClean, 0.94, 0.95, 0.97, true)
 					_G.GameTooltip:Show()
 				end
@@ -1452,15 +1666,12 @@ local function BuildLogPage(parent)
 			elseif cat == "aggressive" then
 				reasonColor = "ffcc88ff"
 			end
-			row.headerFS:SetText(format("|cff99a0aa[%s]|r |c%s%s|r  |c%s%s|r", timeStr, reasonColor, item.reason or "[未知]", color, item.player or ""))
+			row.headerFS:SetText(format("|cff99a0aa[%s]|r |c%s%s|r  |c%s%s|r", timeStr, reasonColor, item.reason or L["ReasonUnknown"], color, item.player or ""))
 			row.msgFS:SetText(displayMsg)
 
-			local removable = C:GetEntryRemovableKeyword(item)
-			if removable then
-				row.actionBtn:SetLabel(L["RemoveKeywordQuick"])
-				row.actionBtn:Show()
-			elseif item.reasonType == "lesser" and item.matchedKeywords and item.matchedKeywords[1] then
-				row.actionBtn:SetLabel(L["LocateKeywordQuick"])
+			if #C:GetEntryActionableKeywords(item) > 0 then
+				local multi = item.matchedKeywords and #item.matchedKeywords > 1
+				row.actionBtn:SetLabel(L[multi and "Choose" or "DisableWord"])
 				row.actionBtn:Show()
 			else
 				row.actionBtn:Hide()
@@ -1551,7 +1762,9 @@ local function EnsureMainFrame()
 	closeBtn:SetPoint("RIGHT", -10, 0)
 
 	local headerBadge = CreateLabel(header, "", "GameFontHighlightSmall", COLORS.cyan)
-	headerBadge:SetPoint("RIGHT", closeBtn, "LEFT", -14, 0)
+	ui.pause = CreateButton(header, "", 126, 26, "default", function() C:TogglePaused() end)
+	ui.pause:SetPoint("RIGHT", closeBtn, "LEFT", -8, 0)
+	headerBadge:SetPoint("RIGHT", ui.pause, "LEFT", -10, 0)
 	headerBadge:SetJustifyH("RIGHT")
 	ui.headerBadge = headerBadge
 
@@ -1571,6 +1784,7 @@ local function EnsureMainFrame()
 	local navDefs = {
 		{key = "general", label = L["TabGeneral"]},
 		{key = "keywords", label = L["TabKeywords"], badge = true},
+		{key = "system", label = L["TabSystem"], badge = true},
 		{key = "loot", label = L["TabLoot"], badge = true},
 		{key = "log", label = L["TabLog"], badge = true},
 	}
@@ -1629,6 +1843,7 @@ local function EnsureMainFrame()
 	ui.pages = {
 		general  = BuildGeneralPage(contentArea),
 		keywords = BuildKeywordsPage(contentArea),
+		system   = BuildSystemPage(contentArea),
 		loot     = BuildLootPage(contentArea),
 		log      = BuildLogPage(contentArea),
 	}

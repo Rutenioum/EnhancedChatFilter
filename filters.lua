@@ -12,6 +12,16 @@ local playerName, playerServer
 
 -- Some UTF-8 symbols that will be auto-changed
 local UTF8Symbols = {
+	["\226\128\139"] = "",
+	["\226\128\140"] = "",
+	["\226\128\141"] = "",
+	["\226\128\142"] = "",
+	["\226\128\143"] = "",
+	["\239\187\191"] = "",
+	["\226\129\160"] = "",
+	["\226\128\168"] = "",
+	["\226\128\169"] = "",
+
 	['１']='1',['２']='2',['３']='3',['４']='4',['５']='5',['６']='6',['７']='7',['８']='8',['９']='9',['０']='0',['⒈']='1',['⒉']='2',['⒊']='3',['⒋']='4',['⒌']='5',['⒍']='6',['⒎']='7',['⒏']='8',['⒐']='9',['①']='1',['②']='2',['③']='3',['④']='4',['⑤']='5',['⑥']='6',['⑦']='7',['⑧']='8',['⑨']='9',['⓪']='0',['Ａ']='A',['Ｂ']='B',['Ｃ']='C',['Ｄ']='D',['Ｅ']='E',['Ｆ']='F',['Ｇ']='G',['Ｈ']='H',['Ｉ']='I',['Ｊ']='J',['Ｋ']='K',['Ｌ']='L',['Ｍ']='M',['Ｎ']='N',['Ｏ']='O',['Ｐ']='P',['Ｑ']='Q',['Ｒ']='R',['Ｓ']='S',['Ｔ']='T',['Ｕ']='U',['Ｖ']='V',['Ｗ']='W',['Ｘ']='X',['Ｙ']='Y',['Ｚ']='Z',
 	['·']='',['＠']='',['＃']='',['％']='',['／']='',['＆']='',['＊']='',['－']='',['＋']='',['｜']='',['～']='',['　']='',['，']='',['。']='',['、']='',['｛']='',['｝']='',['﹏']='',['？']='',['！']='',['：']='',['；']='',['￥']='',['＝']='',['—']='',['…']='',['‖']='',['【']='',['】']='',['『']='',['』']='',['《']='',['》']='',['（']='',['）']='',['〔']='',['〕']='',['〈']='',['〉']='',['＇']='',['＂']='',['’']='',['‘']='',['“']='',['”']='',['≈']='',['︾']='',['．']='',['∴']='',['灬']='',['━']='',['↑']='',['↓']='',['→']='',['←']='',['▲']='',['丨'] = '',['〡']='',['▇']='',['√']='',['↘']='',['↙']='',['★']='',['‐']='',
 	['|']='',['@']='',['!']='',['/']='',['<']='',['>']='',['"']='',['`']='',['_']='',["'"]='',['#']='',['&']='',[';']='',[':']='',['~']='',['\\']='',['=']='',['\t']='',['\n']='',['\r']='',[' ']='',
@@ -154,19 +164,52 @@ local chatEvents = {["CHAT_MSG_WHISPER"] = 1, ["CHAT_MSG_SAY"] = 2, ["CHAT_MSG_Y
 
 local function NormalizeMessage(msg)
 	-- remove color/hypelink
-	local filterString = msg:gsub("|H.-|h(.-)|h","%1"):gsub("|A.-|a",""):gsub("|c%x%x%x%x%x%x%x%x",""):gsub("|r","")
+	local filterString = msg:gsub("|H.-|h(.-)|h","%1"):gsub("|A.-|a",""):gsub("|c%x%x%x%x%x%x%x%x",""):gsub("|cn[%w_]+:",""):gsub("|r","")
 	local oriLen = #filterString
 	-- remove utf-8 chars/symbols/raidicon
 	filterString = B.utf8replace(filterString):gsub("{rt%d}","")
 	-- use upper to help repeatFilter, non-regex only
 	local msgLine = filterString:gsub(B.RegexCharList, ""):upper()
-	-- If it has only symbols, don't change it
-	if msgLine == "" then msgLine = msg end
 	local annoying = oriLen > 0 and (oriLen - #msgLine) / oriLen or 0
+	-- Keep a usable repeat key even when every byte was a symbol.
+	if msgLine == "" then msgLine = msg end
 	return filterString, msgLine, oriLen, annoying
 end
 
-local function ECFfilter(Event,msg,player,flags,IsMyFriend,good)
+local EVENT_CHANNEL_GROUP = {}
+for event, id in pairs(chatEvents) do
+	EVENT_CHANNEL_GROUP[event] = ({"whisper", "say", "channel"})[id]
+	if id == 4 then
+		EVENT_CHANNEL_GROUP[event] = event:match("^CHAT_MSG_(%a+)"):lower()
+	end
+end
+
+local crossCache, inserts, lastSweep = {}, 0, 0
+local function IsCrossRepeat(line)
+	if #line < 6 or line == "进组" then return false end
+	local now, window = GetTime(), C.db.crossRepeatWindow
+	-- Sweep in batches. A busy channel must not evict still-active messages.
+	if now - lastSweep >= 30 or inserts >= 200 then
+		for key, stamp in pairs(crossCache) do
+			if now - stamp >= window then crossCache[key] = nil end
+		end
+		lastSweep, inserts = now, 0
+	end
+	local previous = crossCache[line]
+	if not previous then inserts = inserts + 1 end
+	crossCache[line] = now
+	return previous and now - previous < window
+end
+
+local function MatchesWord(v, k, filterString, msgLine)
+	if v.disabled then return false end
+	if not v.regex then return msgLine:find(k, 1, true) end
+	local ok, match = pcall(string.find, filterString, k)
+	return ok and match
+end
+
+local function ECFfilter(event,msg,player,flags,isExempt,isTrusted)
+	local Event, group = chatEvents[event], EVENT_CHANNEL_GROUP[event]
 	-- don't filter player/system/GM/DEV
 	-- player == "" in local defense channel
 	if player == playerName or player == "" or flags == "GM" or flags == "DEV" then return end
@@ -174,37 +217,28 @@ local function ECFfilter(Event,msg,player,flags,IsMyFriend,good)
 	local filterString, msgLine, oriLen, annoying = NormalizeMessage(msg)
 
 	local db = C.db
-	-- AggressiveFilter:
-	-- Filter blocked players and blocked msg
-	-- Filter strings that has too much symbols
-	-- Filter journal link and club link
-	if db.enableAggressive and Event <= 3 and not good then
+	if db.enableSymbolFilter and Event <= 3 and not isTrusted and annoying >= 0.25 and oriLen >= 30 then
+		return msgLine, L["ReasonTooManySymbols"], "symbol"
+	end
+	if db.enableAggressive and Event <= 3 and not isTrusted then
 		if blockedPlayers[player] >= 3 then
-			return msgLine, "[屏蔽玩家]", "aggressive"
+			return msgLine, L["ReasonBlockedPlayer"], "aggressive"
 		elseif blockedMsgs[msgLine] >= 3 then
-			return msgLine, "[重复消息]", "aggressive"
-		elseif annoying >= 0.25 and oriLen >= 30 then
-			return msgLine, "[符号过多]", "aggressive"
+			return msgLine, L["ReasonRepeatMsg"], "aggressive"
 		elseif msg:find("|Hjournal") or msg:find("|HclubTicket") then
-			return msgLine, "[日志/社区链接]", "aggressive"
+			return msgLine, L["ReasonJournalClubLink"], "aggressive"
 		end
 	end
 
 	-- DND and auto-reply
-	if db.enableDND and ((Event <= 3 and flags == "DND") or Event == 5) and not IsMyFriend then return msgLine, "[忙碌/自动回复]", "dnd" end
+	if db.enableDND and ((Event <= 3 and flags == "DND") or Event == 5) and not isExempt then return msgLine, L["ReasonDND"], "dnd" end
 
 	-- blackWord Filter
-	if Event <= (db.blackWordFilterGroup and 4 or 3) and not IsMyFriend then
+	if C:IsChannelRuleEnabled(group, "keyword") and not isExempt then
 		local count = 0
 		local lesserKeywords = {}
 		for k,v in pairs(db.blackWordList) do
-			local valid, match = true, nil
-			if v.regex then
-				valid, match = pcall(string.find, filterString, k)
-			else
-				match = msgLine:find(k, 1, true)
-			end
-			if valid and match then
+			if MatchesWord(v, k, filterString, msgLine) then
 				if v.lesser then
 					count = count + 1
 					lesserKeywords[#lesserKeywords+1] = k
@@ -213,30 +247,34 @@ local function ECFfilter(Event,msg,player,flags,IsMyFriend,good)
 						v.count = (v.count or 0) + 1
 						db.totalBlackWordsFiltered = db.totalBlackWordsFiltered + 1
 					end
-					return msgLine, "[关键字:"..k.."]", "keyword", {k}
+					return msgLine, format(L["ReasonKeywordFmt"], k), "keyword", {k}
 				end
 			end
 		end
 		if count >= db.lesserBlackWordThreshold then
-			return msgLine, "[次级:"..tconcat(lesserKeywords, ",").."]", "lesser", lesserKeywords
+			return msgLine, format(L["ReasonLesserFmt"], tconcat(lesserKeywords, ",")), "lesser", lesserKeywords
 		end
 	end
 
 	-- raidAlert
 	if db.addonRAF and (Event <= 2 or Event == 4) then
 		for _,tag in ipairs(RaidAlertTagList) do
-			if msg:find(tag) then return msgLine, "[团队警报]", "raidAlert" end
+			if msg:find(tag) then return msgLine, L["ReasonRaidAlert"], "raidAlert" end
 		end
 	end
 	-- questReport and partyAnnounce
 	if db.addonQRF and (Event <= 2 or Event == 4) then
 		for _,tag in ipairs(QuestReportTagList) do
-			if msg:find(tag) then return msgLine, "[任务组队]", "questReport" end
+			if msg:find(tag) then return msgLine, L["ReasonQuestReport"], "questReport" end
 		end
 	end
 
+	if db.enableCrossRepeat and not isExempt and (event == "CHAT_MSG_CHANNEL" or event == "CHAT_MSG_SAY" or event == "CHAT_MSG_YELL") and IsCrossRepeat(msgLine) then
+		return msgLine, L["ReasonCrossRepeat"], "crossRepeat"
+	end
+
 	-- Repeat Filter
-	if db.enableRepeat and (Event <= (db.repeatFilterGroup and 4 or 3)) and not IsMyFriend then
+	if db.enableRepeat and C:IsChannelRuleEnabled(group, "repeat") and not isExempt then
 		local msgtable = {player, {}, GetTime()}
 		for idx=1, #msgLine do msgtable[2][idx] = msgLine:byte(idx) end
 
@@ -249,7 +287,7 @@ local function ECFfilter(Event,msg,player,flags,IsMyFriend,good)
 			-- if multiple msgs in 0.6s, filter it (channel & emote only)
 			if line[1] == msgtable[1] and ((Event == 3 and msgtable[3] - line[3] < 0.6) or strDiff(line[2],msgtable[2]) <= 0.1) then
 				tremove(chatLines, i)
-				return msgLine, "[重复过滤]", "repeat"
+				return msgLine, L["ReasonRepeatFilter"], "repeat"
 			end
 		end
 		if chatLinesSize >= 30 then tremove(chatLines, 1) end
@@ -262,98 +300,98 @@ function B:EvaluateMessagePreview(msg)
 	local filterString, msgLine, oriLen, annoying = NormalizeMessage(msg)
 	local db = C.db
 
-	if db.enableAggressive then
-		if annoying >= 0.25 and oriLen >= 30 then
-			return true, "[符号过多]", "aggressive"
-		elseif msg:find("|Hjournal") or msg:find("|HclubTicket") then
-			return true, "[日志/社区链接]", "aggressive"
-		end
+	if db.enableSymbolFilter and annoying >= 0.25 and oriLen >= 30 then
+		return true, L["ReasonTooManySymbols"], "symbol"
+	end
+	if db.enableAggressive and (msg:find("|Hjournal") or msg:find("|HclubTicket")) then
+		return true, L["ReasonJournalClubLink"], "aggressive"
 	end
 
 	local count = 0
 	local lesserKeywords = {}
 	for k,v in pairs(db.blackWordList) do
-		local valid, match = true, nil
-		if v.regex then
-			valid, match = pcall(string.find, filterString, k)
-		else
-			match = msgLine:find(k, 1, true)
-		end
-		if valid and match then
+		if MatchesWord(v, k, filterString, msgLine) then
 			if v.lesser then
 				count = count + 1
 				lesserKeywords[#lesserKeywords+1] = k
 			else
-				return true, "[关键字:"..k.."]", "keyword", {k}
+				return true, format(L["ReasonKeywordFmt"], k), "keyword", {k}
 			end
 		end
 	end
 	if count >= db.lesserBlackWordThreshold then
-		return true, "[次级:"..tconcat(lesserKeywords, ",").."]", "lesser", lesserKeywords
+		return true, format(L["ReasonLesserFmt"], tconcat(lesserKeywords, ",")), "lesser", lesserKeywords
 	end
 
 	if db.addonRAF then
 		for _,tag in ipairs(RaidAlertTagList) do
-			if msg:find(tag) then return true, "[团队警报]", "raidAlert" end
+			if msg:find(tag) then return true, L["ReasonRaidAlert"], "raidAlert" end
 		end
 	end
 	if db.addonQRF then
 		for _,tag in ipairs(QuestReportTagList) do
-			if msg:find(tag) then return true, "[任务组队]", "questReport" end
+			if msg:find(tag) then return true, L["ReasonQuestReport"], "questReport" end
 		end
 	end
 
 	return false, nil, nil, count > 0 and lesserKeywords or nil
 end
 
+local function RecordBlockedHistory(player, guid, msg, event, reason, reasonType, matchedKeywords)
+	local class
+	if guid and guid ~= "" then
+		local _, classToken = GetPlayerInfoByGUID(guid)
+		if B:IsReadable(classToken) then class = classToken end
+	end
+	table.insert(blockedHistory, 1, {
+		time = GetTime(),
+		player = player,
+		class = class,
+		msg = msg,
+		event = event,
+		reason = reason or L["ReasonUnknown"],
+		reasonType = reasonType or "other",
+		matchedKeywords = matchedKeywords,
+	})
+	if #blockedHistory > MAX_BLOCKED_HISTORY then
+		table.remove(blockedHistory)
+	end
+	if C.OnBlockedHistoryUpdated then
+		pcall(C.OnBlockedHistoryUpdated, C)
+	end
+end
+
 local prevLineID, prevEvent, filterResult
 local function PreECFfilter(self,event,msg,player,language,_,_,flags,_,_,_,_,lineID,guid)
+	if C:IsPaused() then return end
 	if not B:IsReadable(msg, player, language, flags, lineID, guid) then return end
 	-- With multiple chat tabs one msg can trigger filters multiple times and repeatFilter will return wrong result
 	if not lineID or lineID ~= prevLineID or event ~= prevEvent then
 		prevLineID, prevEvent = lineID, event
 
-		-- filter unknown languages
+		player = Ambiguate(player, "none")
 		if not availableLanguages[language] and C.db.enableLanguage then
 			filterResult = true
+			RecordBlockedHistory(player, guid, msg, event, L["ReasonLanguage"], "language")
 			return true
 		end
 
-		player = Ambiguate(player, "none")
-		local IsMyFriend, good
+		local friend, guild, group
 		if guid and guid ~= "" then
-			IsMyFriend = C_BattleNet_GetGameAccountInfoByGUID(guid) or C_FriendList_IsFriend(guid)
-			good = IsMyFriend or IsGuildMember(guid) or IsGUIDInGroup(guid)
+			friend = C_BattleNet_GetGameAccountInfoByGUID(guid) or C_FriendList_IsFriend(guid)
+			guild, group = IsGuildMember(guid), IsGUIDInGroup(guid)
 		end
-		local result, reason, reasonType, matchedKeywords = ECFfilter(chatEvents[event],msg,player,flags,IsMyFriend,good)
+		local isTrusted = friend or guild or group
+		local ex = C.db.exemptions
+		local exempt = (ex.friends and friend) or (ex.guild and guild) or (ex.group and group)
+		local result, reason, reasonType, keys = ECFfilter(event,msg,player,flags,exempt,isTrusted)
 		filterResult = result
-
-		if result and not good then
-			blockedPlayers[player] = blockedPlayers[player] + 1
-			blockedMsgs[result] = blockedMsgs[result] + 1
-			
-			-- Record to history for UI display
-			local class
-			if guid and guid ~= "" then
-				local _, classToken = GetPlayerInfoByGUID(guid)
-				if B:IsReadable(classToken) then class = classToken end
+		if result then
+			if not isTrusted then
+				blockedPlayers[player] = blockedPlayers[player] + 1
+				blockedMsgs[result] = blockedMsgs[result] + 1
 			end
-			table.insert(blockedHistory, 1, {
-				time = GetTime(),
-				player = player,
-				class = class,
-				msg = msg,
-				event = event,
-				reason = reason or "[未知原因]",
-				reasonType = reasonType or "other",
-				matchedKeywords = matchedKeywords,
-			})
-			if #blockedHistory > MAX_BLOCKED_HISTORY then
-				table.remove(blockedHistory)
-			end
-			if C.OnBlockedHistoryUpdated then
-				pcall(C.OnBlockedHistoryUpdated, C)
-			end
+			RecordBlockedHistory(player, guid, msg, event, reason, reasonType, keys)
 		end
 	end
 	return filterResult
@@ -373,6 +411,7 @@ B:AddEventScript("QUEST_REMOVED", QuestChanged)
 
 local MSL, MSLPos, lastMSID, lastMSIDResult = {}, 1, nil, false
 local function MonsterFilter(self,_,msg,_,_,_,_,_,_,_,_,_,lineID)
+	if C:IsPaused() then return end
 	if not B:IsReadable(msg, lineID) then return end
 	if not C.db.enableMSF or MSFOffQuestFlag then return end
 	if not lineID or lineID ~= lastMSID then -- for multi chat tabs, check only once
@@ -413,8 +452,10 @@ B:AddInitScript(function()
 end)
 
 local function SystemMsgFilter(self,_,msg)
+	if C:IsPaused() then return end
 	if not B:IsReadable(msg) then return end
 	for _, s in ipairs(SystemFilterTag) do if msg:find(s) then return true end end
+	if C:MatchSystemWord(msg) then return true end
 end
 
 -- Achievement Filter
@@ -444,6 +485,7 @@ local function AchievementReady()
 end
 
 local function AchievementFilter(self, event, msg, _, _, _, _, _, _, _, _, _, _, guid)
+	if C:IsPaused() then return end
 	if not B:IsReadable(msg, guid) then return end
 	if not C.db.enableCFA or not guid or not guid:find("Player") then return end
 	local id = tonumber(msg:match("|Hachievement:(%d+)"))
@@ -462,6 +504,7 @@ end
 
 -- Loot Filter
 local function lootItemFilter(self,_,msg)
+	if C:IsPaused() then return end
 	if not B:IsReadable(msg) then return end
 	local itemID = tonumber(msg:match("|Hitem:(%d+)"))
 	if not itemID then return end -- pet cages don't have 'item'
@@ -471,26 +514,99 @@ local function lootItemFilter(self,_,msg)
 end
 
 local function lootCurrecyFilter(self,_,msg)
+	if C:IsPaused() then return end
 	if not B:IsReadable(msg) then return end
 	local currencyID = tonumber(msg:match("|Hcurrency:(%d+)"))
 	if C.db.lootCurrencyFilterList[currencyID] then return true end
 end
 
+local function DeclinePartyInvite()
+	local decline = C_PartyInfo and C_PartyInfo.DeclineInvite or DeclineGroup
+	if decline then decline() end
+	StaticPopup_Hide("PARTY_INVITE")
+end
+
 -- Invite blocker
 B:AddEventScript("PARTY_INVITE_REQUEST", function(self, _, _, _, _, _, _, _, guid)
-	if not C.db or not B:IsReadable(guid) or not guid or guid == "" then return end
+	if C:IsPaused() or not C.db or not B:IsReadable(guid) or not guid or guid == "" then return end
 	if C.db.enableInvite and not (C_BattleNet_GetGameAccountInfoByGUID(guid) or C_FriendList_IsFriend(guid) or IsGuildMember(guid)) then
-		DeclineGroup()
-		StaticPopup_Hide("PARTY_INVITE")
+		DeclinePartyInvite()
 	end
 end)
 
 B:AddEventScript("GROUP_INVITE_CONFIRMATION", function()
-	if not C.db or not C.db.enableInvite then return end
+	if C:IsPaused() or not C.db or not C.db.enableInvite then return end
 	local guid = GetNextPendingInviteConfirmation()
 	if B:IsReadable(guid) and guid and guid ~= "" and not (C_BattleNet_GetGameAccountInfoByGUID(guid) or C_FriendList_IsFriend(guid) or IsGuildMember(guid)) then
 		RespondToInviteConfirmation(guid, false)
 		StaticPopup_Hide("GROUP_INVITE_CONFIRMATION")
+	end
+end)
+
+local cities = {
+	"暴风城","暴風城","stormwind","奥格瑞玛","奧格瑪","orgrimmar","铁炉堡","鐵爐堡","ironforge",
+	"达纳苏斯","達納蘇斯","darnassus","幽暗城","undercity","雷霆崖","thunder bluff",
+	"银月城","銀月城","silvermoon","埃索达","艾克索達","exodar","沙塔斯","撒塔斯","shattrath",
+	"达拉然","達拉然","dalaran","伯拉勒斯","波拉勒斯","boralus","祖达萨","達薩亞洛","dazar'alor",
+	"奥利波斯","奧睿博司","oribos","瓦德拉肯","沃卓肯","valdrakken","多恩诺嘉尔","多恩諾加","dornogal",
+	"锦绣谷","恆春谷","vale of eternal blossoms","七星殿","七星廟","seven stars","双月殿","雙月廟","two moons",
+}
+local initialChatBubbles
+local function CurrentZone()
+	local zone
+	for _, key in ipairs({"GetZoneText", "GetMinimapZoneText", "GetSubZoneText"}) do
+		local ok, name = pcall(_G[key])
+		if ok and B:IsReadable(name) and type(name) == "string" and name ~= "" then
+			zone = zone or name
+			local lower = name:lower()
+			for _, city in ipairs(cities) do
+				if lower:find(city, 1, true) then return name, true end
+			end
+		end
+	end
+	return zone or "?", false
+end
+
+function C:ApplyBubbleMode(restore)
+	if not self.db then return end
+	local zone, city = CurrentZone()
+	local mode = self.db.bubbleMode
+	local hide = mode == "all" or (mode == "city" and city)
+	local target = initialChatBubbles
+	if mode ~= "off" and hide then target = "0" end
+	self.bubbleZone, self.bubbleHidden = zone, false
+	if (restore or mode ~= "off") and initialChatBubbles then
+		local ok, result = pcall(C_CVar and C_CVar.SetCVar or SetCVar, "chatBubbles", target)
+		self.bubbleHidden = ok and result ~= false and hide
+	end
+	if self.OnBubbleChanged then self:OnBubbleChanged() end
+end
+
+-- Avoid carrying the temporary override into the next login or UI reload.
+B:AddEventScript("PLAYER_LOGOUT", function()
+	if C.db and C.db.bubbleMode ~= "off" and initialChatBubbles then
+		pcall(C_CVar and C_CVar.SetCVar or SetCVar, "chatBubbles", initialChatBubbles)
+	end
+end)
+
+local function UpdateZone() C:ApplyBubbleMode() end
+for _, event in ipairs({"PLAYER_ENTERING_WORLD", "ZONE_CHANGED", "ZONE_CHANGED_NEW_AREA"}) do
+	B:AddEventScript(event, UpdateZone)
+end
+
+B:AddInitScript(function()
+	local ok, value = pcall(C_CVar and C_CVar.GetCVar or GetCVar, "chatBubbles")
+	if ok and B:IsReadable(value) then initialChatBubbles = value end
+	UpdateZone()
+	if UIErrorsFrame and UIErrorsFrame.AddMessage then
+		local original = UIErrorsFrame.AddMessage
+		UIErrorsFrame.AddMessage = function(frame, text, ...)
+			if not C:IsPaused() and C.db.enableUIErrorsFilter and next(C.db.systemWordList) and B:IsReadable(text) then
+				local success, blocked = pcall(C.MatchSystemWord, C, text)
+				if success and blocked then return end
+			end
+			return original(frame, text, ...)
+		end
 	end
 end)
 

@@ -23,6 +23,7 @@ function C:SetupMinimapButton()
 		OnTooltipShow = function(tooltip)
 			if not tooltip then return end
 			tooltip:AddLine(C:GetDisplayName(), 1, 1, 1)
+			if C:IsPaused() then tooltip:AddLine(L["Paused"], 1, 0.55, 0.25) end
 			tooltip:AddLine(L["MinimapButtonClickHint"], 0.8, 0.8, 0.8)
 		end,
 	})

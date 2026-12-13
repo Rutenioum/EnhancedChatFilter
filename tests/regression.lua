@@ -72,13 +72,19 @@ local function makeMockWidget(events)
  return newObject
 end
 
-local function setup(modern, saved, noLibs, failRegistration, withUI)
+local function setup(modern, saved, noLibs, failRegistration, withUI, locale)
  local env = setmetatable({}, {__index = _G})
  env._G = env
  env.format, env.max, env.min, env.tremove = string.format, math.max, math.min, table.remove
  local events, filters, timers, output = {}, {}, {}, {}
  local newObject = makeMockWidget(events)
- env.CreateFrame = function(kind, name) return newObject(kind, name) end
+ env.widgets = {}
+ env.CreateFrame = function(kind, name, parent)
+  local widget = newObject(kind, name)
+  widget.parent = parent
+  env.widgets[#env.widgets+1] = widget
+  return widget
+ end
  env.UIParent = newObject('Frame', 'UIParent')
  env.UISpecialFrames = {}
  env.SlashCmdList = {}
@@ -88,12 +94,16 @@ local function setup(modern, saved, noLibs, failRegistration, withUI)
  }
  env.hooksecurefunc = function() end
  env.ChatEdit_InsertLink = function() end
- env.GetTime = function() return 100 end
+ env.now = 100
+ env.GetTime = function() return env.now end
+ env.GetZoneText = function() return env.zone end
+ env.UIErrorsFrame = {AddMessage = function(_, text, color) return text, color end}
+ env.filters = filters
  env.GetUnitName = function() return 'Self' end
  env.GetRealmName = function() return 'Realm' end
  env.UnitLevel = function() return 60 end
  env.GetMaxPlayerLevel = function() return 60 end
- env.GetLocale = function() return 'zhCN' end
+ env.GetLocale = function() return locale or 'zhCN' end
  env.GetNumLanguages = function() return 1 end
  env.GetLanguageByIndex = function() return 'Common' end
  env.Ambiguate = function(s) return s:gsub('%-Realm$', '') end
@@ -120,7 +130,7 @@ local function setup(modern, saved, noLibs, failRegistration, withUI)
  env.C_AddOns = {
   GetAddOnMetadata = function(_, field)
    if field == 'Title' then return 'EnhancedChatFilter Forever' end
-   if field == 'Version' then return '1.0.0' end
+   if field == 'Version' then return '1.1.0' end
   end,
  }
  env.C_CVar = {GetCVar = function() return '1' end, SetCVar = function(_, v) env.toast = v end}
@@ -423,8 +433,8 @@ end)
 test('display name and SemVer version formatting', function()
  local c = setup()
  assert(c:GetDisplayName() == 'EnhancedChatFilter Forever')
- assert(c:GetVersion() == '1.0.0')
- assert(c:FormatVersion() == 'v1.0.0')
+ assert(c:GetVersion() == '1.1.0')
+ assert(c:FormatVersion() == 'v1.1.0')
 end)
 test('enUS acts as default fallback locale on English clients', function()
  local env = setmetatable({GetLocale = function() return 'enUS' end}, {__index = _G})
@@ -460,6 +470,232 @@ test('all locale keys exist in enUS, zhCN, and zhTW', function()
   end
  end
  assert(#missing == 0, 'Missing locale keys: ' .. table.concat(missing, ', '))
+end)
+
+for _, keyword in ipairs({false,true}) do
+ for _, repeatRule in ipairs({false,true}) do
+  test('legacy migration '..tostring(keyword)..' '..tostring(repeatRule), function()
+   local c,chat = setup(false,{blackWordFilterGroup=keyword,repeatFilterGroup=repeatRule})
+   c:AddBlackWord('spam')
+   for i,event in ipairs({'PARTY_LEADER','RAID_WARNING','INSTANCE_CHAT_LEADER'}) do
+    local e = 'CHAT_MSG_'..event
+    assert((not not chat(e,'spam',i,nil,event)) == keyword)
+    assert(not chat(e,'hello',i+10,nil,event))
+    assert((not not chat(e,'hello',i+20,nil,event)) == repeatRule)
+   end
+   assert(c.db.channelMatrix.channel.keyword and c.db.channelMatrix.say['repeat'])
+  end)
+ end
+end
+
+test('repair invalid fields without losing custom choices',function()
+ local c = setup(false,{channelMatrix={say={keyword=false},party=3},exemptions={guild=true,friends=8},
+  systemWordList={['']=true,[3]=true},crossRepeatWindow=900,bubbleMode=2})
+ assert(not c.db.channelMatrix.say.keyword and c.db.channelMatrix.party['repeat'])
+ assert(c.db.exemptions.friends and c.db.exemptions.guild and not next(c.db.systemWordList))
+ assert(c.db.crossRepeatWindow==60 and c.db.bubbleMode=='off')
+ c:SetSetting('crossRepeatWindow',1)
+ assert(c.db.crossRepeatWindow==5)
+end)
+
+test('trusted players and unknown language log once without scoring',function()
+ local c,chat,env,_,_,fire=setup()
+ c:AddBlackWord('spam')
+ for i,g in ipairs({'guild','group','friend'}) do
+  c.db.exemptions.friends=false
+  assert(chat('CHAT_MSG_CHANNEL','spam',i,'Player-'..g))
+  assert(chat('CHAT_MSG_CHANNEL','spam',i,'Player-'..g))
+  assert(#c.blockedHistory==i)
+ end
+ c.db.enableLanguage=true
+ for i=1,2 do
+  assert(env.filters.CHAT_MSG_SAY({},'CHAT_MSG_SAY','abc','Other-Realm','Other','','','',0,0,'',0,12,'Player-other'))
+ end
+ assert(#c.blockedHistory==4 and c.blockedHistory[1].player=='Other' and c.blockedHistory[1].reasonType=='language')
+ fire('PLAYER_LOGOUT')
+ assert(not next(c.db.blockedPlayers.Realm) and not next(c.db.blockedMsgs.Realm))
+end)
+
+test('exemptions preserve addon reports and language rules',function()
+ local c,chat=setup()
+ c.db.exemptions.guild=true
+ c.db.addonRAF=true
+ c:AddBlackWord('spam')
+ assert(not chat('CHAT_MSG_SAY','spam',1,'Player-guild'))
+ assert(not chat('CHAT_MSG_DND','busy',2,'Player-guild'))
+ assert(chat('CHAT_MSG_SAY','**alert**',3,'Player-guild'))
+ assert(c.blockedHistory[1].reasonType=='raidAlert')
+end)
+
+test('named colors, invisible characters and English reasons',function()
+ local c,chat=setup(false,nil,false,false,true,'enUS')
+ c:AddBlackWord('spam')
+ for i,char in ipairs({'\226\128\139','\226\128\140','\226\128\141','\226\128\142','\226\128\143','\239\187\191','\226\129\160','\226\128\168','\226\128\169'}) do
+  local s='s|cnITEM_EPIC_COLOR:p'..char..'am|r'
+  assert(chat('CHAT_MSG_SAY',s,i) and c:TestMessage(s).blocked)
+  assert(c.blockedHistory[1].reason=='[Keyword: SPAM]')
+ end
+end)
+
+test('symbol toggle independent of aggressive filter',function()
+ local c,chat=setup()
+ local s=string.rep('a!',15)
+ assert(c:TestMessage(string.rep('!',30)).blocked)
+ assert(c:TestMessage(s).blocked and chat('CHAT_MSG_SAY',s,1))
+ assert(c.blockedHistory[1].reasonType=='symbol')
+ assert(not chat('CHAT_MSG_SAY',s,2,'Player-group'))
+ c.db.enableSymbolFilter=false
+ c.db.enableAggressive=true
+ assert(not c:TestMessage(s).blocked and not chat('CHAT_MSG_SAY',s,3,nil,'Different'))
+end)
+
+test('keyword states, three and four columns, log actions and reactivation',function()
+ local c,chat=setup()
+ c:AddBlackWord('a',false,true)
+ c:AddBlackWord('b',false,true)
+ c.db.lesserBlackWordThreshold=2
+ assert(chat('CHAT_MSG_SAY','ab',1))
+ local entry=c.blockedHistory[1]
+ assert(#c:GetEntryActionableKeywords(entry)==2)
+ c:ToggleBlackWord('A')
+ assert(not chat('CHAT_MSG_SAY','ab',2) and not c:TestMessage('ab').blocked)
+ assert(#c:GetEntryActionableKeywords(entry)==1)
+ local data=c:ExportBlackWords()
+ assert(data:find('A,,l,d;B,,l@',1,true))
+ c:ClearBlackWords()
+ assert(c:ImportBlackWords(data))
+ local words,counts=c:GetBlackWordEntries('disabled')
+ assert(counts.disabled==1 and words[1].key=='A' and c:GetGeneralStats().enabledKeywordCount==1)
+ local ok,key,restored=c:AddBlackWord('a')
+ assert(ok and restored and not c.db.blackWordList[key].lesser and c:TestMessage('a').blocked)
+end)
+
+test('cleanup protects disabled words and excludes them from threshold',function()
+ local words={OFF={disabled=true}}
+ for i=1,50 do words['W'..i]={} end
+ local c=setup(false,{blackWordList=words,totalBlackWordsFiltered=1001})
+ assert(not c.shouldEnableKeywordCleanup and words.W1)
+ words.W51={}
+ setup(false,c.db)
+ assert(words.OFF.disabled and not words.W1)
+end)
+
+test('system chat, red text, fallback and pause',function()
+ local c,chat,env=setup()
+ local frame=env.UIErrorsFrame
+ assert(c:AddSystemWords('a.b，a.b;test\nxyz')==3)
+ assert(chat('CHAT_MSG_SYSTEM','A.B',1) and not chat('CHAT_MSG_SYSTEM','axb',2))
+ assert(frame:AddMessage('TEST')==nil)
+ assert(frame:AddMessage({secret=true}).secret)
+ c.db.enableUIErrorsFilter=false
+ assert(frame:AddMessage('test')=='test')
+ c.db.enableUIErrorsFilter=true
+ c:HandleSlashCommand('pause')
+ assert(not chat('CHAT_MSG_SYSTEM','test',3) and frame:AddMessage('test')=='test')
+ c:SetPaused(false)
+ c.MatchSystemWord=function() error('mock failure') end
+ local text,color=frame:AddMessage('test',42)
+ assert(text=='test' and color==42)
+end)
+
+test('bubble cities, zone transitions and original value',function()
+ local c,_,env,_,_,fire=setup()
+ local writes={}
+ env.C_CVar.SetCVar=function(k,v) assert(k=='chatBubbles'); writes[#writes+1]=v end
+ fire('ZONE_CHANGED')
+ assert(#writes==0)
+ c:HandleSlashCommand('bubble')
+ for _,zone in ipairs({'暴风城','奧格瑪','STORMWIND City'}) do
+  env.zone=zone
+  fire('ZONE_CHANGED_NEW_AREA')
+  assert(writes[#writes]=='0')
+ end
+ env.zone='Elsewhere'
+ fire('PLAYER_ENTERING_WORLD')
+ assert(writes[#writes]=='1')
+ c:HandleSlashCommand('bubble')
+ assert(writes[#writes]=='0')
+ fire('PLAYER_LOGOUT')
+ assert(writes[#writes]=='1')
+ c:HandleSlashCommand('bubble')
+ assert(writes[#writes]=='1')
+end)
+
+test('pause all message routes and modern invitation API',function()
+ local c,chat,env,timers,_,fire=setup()
+ c.db.enableInvite=true
+ c.db.enableMSF=true
+ c:AddBlackWord('spam')
+ env.C_PartyInfo={DeclineInvite=function() env.modernDecline=true end}
+ c:SetPaused(true)
+ for event in pairs(env.filters) do
+  for id=1,2 do assert(not chat(event,'spam |Hitem:71096|h |Hachievement:123|h',id)) end
+ end
+ local function invite() fire('PARTY_INVITE_REQUEST','Other',false,false,false,true,false,'Player-other') end
+ invite()
+ assert(not env.modernDecline and not env.declined and #timers==0 and not c.db.paused)
+ c:TogglePaused()
+ invite()
+ assert(env.modernDecline and not env.declined and chat('CHAT_MSG_SAY','spam',3))
+end)
+
+test('public sticky dedup, short exemptions, normalization and expiry',function()
+ local c,chat,env=setup()
+ c.db.enableRepeat=false
+ c.db.enableCrossRepeat=true
+ for _,s in ipairs({'1','++','进组','abcde'}) do
+  assert(not chat('CHAT_MSG_SAY',s,1))
+  assert(not chat('CHAT_MSG_YELL',s,2))
+ end
+ assert(not chat('CHAT_MSG_CHANNEL','ABCDEF',3))
+ env.now=114
+ assert(chat('CHAT_MSG_SAY','a bcdef',4,nil,'Two'))
+ env.now=128
+ assert(chat('CHAT_MSG_YELL','ABCDEF',5,nil,'Three'))
+ assert(c.blockedHistory[1].reasonType=='crossRepeat' and c:InferReasonCategory(c.blockedHistory[1])=='repeat')
+ assert(not chat('CHAT_MSG_EMOTE','abcdef',6))
+ assert(not chat('CHAT_MSG_SAY','abcdef',7,'Player-friend'))
+ env.now=143
+ assert(not chat('CHAT_MSG_CHANNEL','abcdef',8))
+end)
+
+test('active cross-player keys survive cache sweeps',function()
+ local c,chat=setup()
+ c.db.enableRepeat=false
+ c.db.enableCrossRepeat=true
+ for i=1,410 do assert(not chat('CHAT_MSG_CHANNEL','message'..i,i)) end
+ assert(chat('CHAT_MSG_CHANNEL','message1',411,nil,'Another'))
+end)
+
+test('system tab, log actions and keyword picker',function()
+ local c,chat,env=setup()
+ c:HandleSlashCommand('sys')
+ local function click(label)
+  for _,btn in ipairs(env.widgets) do
+   if btn.label and btn.label:GetText()==label and btn:GetScript('OnClick') then
+    btn:GetScript('OnClick')(btn)
+    return
+   end
+  end
+  error('button missing '..label)
+ end
+ click('添加常见预设')
+ assert(next(c.db.systemWordList))
+ c:AddBlackWord('spam')
+ chat('CHAT_MSG_SAY','spam',1)
+ assert(c:ShowUI('log'))
+ click('停用词')
+ assert(c.db.blackWordList.SPAM.disabled)
+ c:BatchAddBlackWords('aa,bb,cc',false,true)
+ chat('CHAT_MSG_SAY','aabbcc',2)
+ c:ShowUI('log')
+ click('选择停用')
+ click('AA')
+ assert(c.db.blackWordList.AA.disabled)
+ click('前往关键词页')
+ click('频道设置 →')
+ click('暂停过滤')
+ assert(c.paused)
 end)
 
 print(string.format('%d/%d passed',total-failures,total))

@@ -17,6 +17,18 @@ local CURRENCY = _G.CURRENCY or "CURRENCY"
 
 -- Default Options
 local defaults = {
+	enableSymbolFilter = true,
+	enableSystemFilter = true, enableUIErrorsFilter = true, systemWordList = {},
+	bubbleMode = "off", enableCrossRepeat = false, crossRepeatWindow = 15,
+	exemptions = {friends = true, guild = false, group = false},
+	channelMatrix = {
+		channel = {keyword = true, ["repeat"] = true},
+		say = {keyword = true, ["repeat"] = true},
+		whisper = {keyword = true, ["repeat"] = true},
+		party = {keyword = false, ["repeat"] = true},
+		raid = {keyword = false, ["repeat"] = true},
+		instance = {keyword = false, ["repeat"] = true},
+	},
 	enableDND = true, -- DND
 	enableCFA = true, -- Achievement Filter
 	enableMSF = false, -- Monster Say Filter
@@ -112,7 +124,7 @@ local function RefreshKeywordCleanupFlag()
 	end
 	local sum = 0
 	for _, v in pairs(C.db.blackWordList) do
-		if not v.lesser then sum = sum + 1 end
+		if not v.disabled and not v.lesser then sum = sum + 1 end
 	end
 	C.shouldEnableKeywordCleanup = sum > 50
 end
@@ -123,12 +135,35 @@ B:AddInitScript(function()
 		ecfDB = CopyDefaults(defaults)
 	end
 	C.db = ecfDB
+	local migrate = type(C.db.channelMatrix) ~= "table"
 	for k in pairs(C.db) do
 		if defaults[k] == nil then C.db[k] = nil end -- remove old keys
 	end
 	for k, v in pairs(defaults) do
 		if C.db[k] == nil then C.db[k] = CopyDefaults(v) end
 	end
+	local db = C.db
+	for _, key in ipairs({"enableSymbolFilter", "enableSystemFilter", "enableUIErrorsFilter", "enableCrossRepeat", "blackWordFilterGroup", "repeatFilterGroup"}) do
+		if type(db[key]) ~= "boolean" then db[key] = defaults[key] end
+	end
+	local function repair(target, template)
+		for k, v in pairs(template) do
+			if type(target[k]) ~= type(v) then target[k] = CopyDefaults(v) end
+			if type(v) == "table" then repair(target[k], v) end
+		end
+	end
+	repair(db, {channelMatrix = defaults.channelMatrix, exemptions = defaults.exemptions, systemWordList = {}})
+	if migrate then
+		for _, group in ipairs({"party", "raid", "instance"}) do
+			local row = db.channelMatrix[group]
+			row.keyword, row["repeat"] = db.blackWordFilterGroup, db.repeatFilterGroup
+		end
+	end
+	for word, enabled in pairs(db.systemWordList) do
+		if type(word) ~= "string" or Trim(word) == "" or enabled ~= true then db.systemWordList[word] = nil end
+	end
+	if db.bubbleMode ~= "city" and db.bubbleMode ~= "all" then db.bubbleMode = "off" end
+	db.crossRepeatWindow = max(5, min(60, floor(tonumber(db.crossRepeatWindow) or 15)))
 	-- Repair a corrupted minimap table without touching any other saved setting
 	local mm = C.db.minimap
 	if type(mm) ~= "table" then
@@ -147,9 +182,9 @@ B:AddInitScript(function()
 		RefreshKeywordCleanupFlag()
 		if C.shouldEnableKeywordCleanup and C.db.totalBlackWordsFiltered > 1000 then
 			for k, v in pairs(C.db.blackWordList) do
-				if not v.lesser and not v.count then
+				if not v.disabled and not v.lesser and not v.count then
 					C.db.blackWordList[k] = nil
-				else
+				elseif not v.disabled then
 					v.count = nil
 				end
 			end
@@ -216,6 +251,13 @@ function C:SetSetting(key, value)
 		local n = floor(tonumber(value) or 3)
 		if n < 2 then n = 2 elseif n > 5 then n = 5 end
 		C.db.lesserBlackWordThreshold = n
+	elseif key == "bubbleMode" then
+		if value ~= "off" and value ~= "city" and value ~= "all" then return end
+		if value == C.db.bubbleMode then return end
+		C.db.bubbleMode = value
+		C:ApplyBubbleMode(value == "off")
+	elseif key == "crossRepeatWindow" then
+		C.db.crossRepeatWindow = max(5, min(60, floor(tonumber(value) or 15)))
 	elseif key == "lootQualityMin" then
 		local n = floor(tonumber(value) or 0)
 		if n < 0 then n = 0 elseif n > 4 then n = 4 end
@@ -232,7 +274,7 @@ function C:SetSetting(key, value)
 end
 
 local GENERAL_FILTER_KEYS = {
-	"enableDND", "enableCFA", "enableMSF", "enableLanguage", "enableAggressive",
+	"enableDND", "enableCFA", "enableMSF", "enableLanguage", "enableSymbolFilter", "enableAggressive", "enableCrossRepeat",
 	"enableRepeat", "enableInvite", "enableCommunity", "addonRAF", "addonQRF",
 }
 
@@ -241,10 +283,12 @@ function C:GetGeneralStats()
 	for _, key in ipairs(GENERAL_FILTER_KEYS) do
 		if C.db and C.db[key] then enabledFilters = enabledFilters + 1 end
 	end
+	local disabled = 0
 	local keywordCount, lesserCount, regexCount = 0, 0, 0
 	if C.db and C.db.blackWordList then
 		for _, v in pairs(C.db.blackWordList) do
 			keywordCount = keywordCount + 1
+			if v.disabled then disabled = disabled + 1 end
 			if v.lesser then lesserCount = lesserCount + 1 end
 			if v.regex then regexCount = regexCount + 1 end
 		end
@@ -253,6 +297,7 @@ function C:GetGeneralStats()
 		enabledFilters = enabledFilters,
 		totalFilters = #GENERAL_FILTER_KEYS,
 		keywordCount = keywordCount,
+		enabledKeywordCount = keywordCount - disabled, disabledKeywordCount = disabled,
 		lesserCount = lesserCount,
 		regexCount = regexCount,
 		blockedCount = C.blockedHistory and #C.blockedHistory or 0,
@@ -269,9 +314,10 @@ function C:AddBlackWord(word, isRegex, isLesser)
 	if isLesser then tbl.lesser = true end
 	if isRegex then tbl.regex = true end
 	local storedKey = isRegex and word or word:upper()
+	local old = C.db.blackWordList[storedKey]
 	C.db.blackWordList[storedKey] = tbl
 	RefreshKeywordCleanupFlag()
-	return true, storedKey
+	return true, storedKey, old and old.disabled == true
 end
 
 function C:BatchAddBlackWords(text, isRegex, isLesser)
@@ -298,6 +344,30 @@ function C:BatchAddBlackWords(text, isRegex, isLesser)
 	return #addedKeys, failedWords, addedKeys
 end
 
+function C:SetBlackWordEnabled(key, enabled)
+	local word = self.db.blackWordList[key]
+	if not word then return false end
+	word.disabled = not enabled or nil
+	RefreshKeywordCleanupFlag()
+	return true
+end
+
+function C:ToggleBlackWord(key)
+	local word = self.db.blackWordList[key]
+	return word and self:SetBlackWordEnabled(key, word.disabled) or false
+end
+
+function C:GetEntryActionableKeywords(entry)
+	local keys = {}
+	if not entry then return keys end
+	for _, key in ipairs(entry.matchedKeywords or {self:GetEntryRemovableKeyword(entry)}) do
+		local word = self.db.blackWordList[key]
+		if word and not word.disabled then keys[#keys+1] = key end
+	end
+	sort(keys)
+	return keys
+end
+
 function C:RemoveBlackWord(key)
 	if not key or not C.db.blackWordList[key] then return false end
 	C.db.blackWordList[key] = nil
@@ -314,17 +384,19 @@ function C:GetBlackWordEntries(filterType, search)
 	filterType = filterType or "all"
 	local q = Trim(search or ""):lower()
 	local entries = {}
-	local counts = {all = 0, normal = 0, lesser = 0, regex = 0}
+	local counts = {all = 0, normal = 0, lesser = 0, regex = 0, disabled = 0}
 	for key, v in pairs(C.db.blackWordList) do
 		local isLesser = not not v.lesser
 		local isRegex = not not v.regex
 		counts.all = counts.all + 1
+		if v.disabled then counts.disabled = counts.disabled + 1 end
 		if isLesser then counts.lesser = counts.lesser + 1 end
 		if isRegex then counts.regex = counts.regex + 1 end
 		if not isLesser and not isRegex then counts.normal = counts.normal + 1 end
 
 		local matchesFilter =
 			filterType == "all"
+			or (filterType == "disabled" and v.disabled)
 			or (filterType == "normal" and not isLesser and not isRegex)
 			or (filterType == "lesser" and isLesser)
 			or (filterType == "regex" and isRegex)
@@ -335,6 +407,7 @@ function C:GetBlackWordEntries(filterType, search)
 					regex = isRegex,
 					lesser = isLesser,
 					count = v.count,
+					disabled = not not v.disabled,
 				}
 			end
 		end
@@ -352,7 +425,7 @@ function C:ExportBlackWords()
 	local blackStringList = {}
 	for _, key in ipairs(keys) do
 		local v = C.db.blackWordList[key]
-		blackStringList[#blackStringList + 1] = format("%s,%s,%s", key, v.regex and "r" or "", v.lesser and "l" or "")
+		blackStringList[#blackStringList + 1] = format("%s,%s,%s", key, v.regex and "r" or "", v.lesser and "l" or "") .. (v.disabled and ",d" or "")
 	end
 	local blackString = tconcat(blackStringList, ";")
 	return blackString .. "@" .. StringHash(blackString)
@@ -368,9 +441,12 @@ function C:ImportBlackWords(value)
 		return false, 0, 0, L["StringHashMismatch"]
 	end
 	local added, failed = 0, 0
-	for newWord, r, l in wordString:gmatch("([^;,]+),(r?),(l?)") do
-		local ok = C:AddBlackWord(newWord, r == "r", l == "l")
+	for piece in wordString:gmatch("[^;]+") do
+		local newWord, r, l, d = piece:match("^([^,]+),(r?),(l?),?(d?)$")
+		local ok, key
+		if newWord then ok, key = C:AddBlackWord(newWord, r == "r", l == "l") end
 		if ok then
+			if d == "d" then C:SetBlackWordEnabled(key, false) end
 			added = added + 1
 		else
 			failed = failed + 1
@@ -559,7 +635,7 @@ end
 function C:InferReasonCategory(entry)
 	local rt = entry and entry.reasonType
 	if rt == "keyword" or rt == "lesser" then return "keyword" end
-	if rt == "repeat" then return "repeat" end
+	if rt == "repeat" or rt == "crossRepeat" then return "repeat" end
 	if rt == "aggressive" then return "aggressive" end
 	if rt then return "other" end
 	local reason = entry and entry.reason or ""
@@ -618,7 +694,7 @@ function C:FormatBlockedEntry(entry, now)
 	local displayMsg = C:SanitizeAndTruncateMessage(entry.msg, 100)
 	local classColor = entry.class and _G.RAID_CLASS_COLORS and _G.RAID_CLASS_COLORS[entry.class]
 	local color = classColor and classColor.colorStr or "ffffffff"
-	return format("|cffaaaaaa[%s]|r|cffff9900%s|r |c%s%s|r: %s", timeStr, entry.reason or "[未知]", color, entry.player or "", displayMsg)
+	return format("|cffaaaaaa[%s]|r|cffff9900%s|r |c%s%s|r: %s", timeStr, entry.reason or L["ReasonUnknown"], color, entry.player or "", displayMsg)
 end
 
 function C:ClearBlockedHistory()
@@ -675,9 +751,52 @@ function C:SetMinimapButtonShown(shown)
 	end
 end
 
+C.paused = false
+function C:IsPaused() return self.paused end
+function C:SetPaused(value)
+	self.paused = not not value
+	if self.OnConfigChanged then self:OnConfigChanged("paused") end
+end
+function C:TogglePaused() self:SetPaused(not self.paused) end
+
+function C:IsChannelRuleEnabled(group, rule)
+	local row = self.db.channelMatrix[group]
+	return row and row[rule] or false
+end
+
+function C:MatchSystemWord(msg)
+	if self.paused or not self.db.enableSystemFilter or not B:IsReadable(msg) or type(msg) ~= "string" or not next(self.db.systemWordList) then return false end
+	local lower = msg:lower()
+	for word in pairs(self.db.systemWordList) do
+		if lower:find(word:lower(), 1, true) then return true end
+	end
+	return false
+end
+
+function C:AddSystemWords(text)
+	local count, list = 0, self.db.systemWordList
+	for piece in text:gsub("，", ","):gsub("；", ";"):gmatch("[^,;\r\n]+") do
+		local word = Trim(piece)
+		if word ~= "" and not list[word] then
+			list[word] = true
+			count = count + 1
+		end
+	end
+	return count
+end
+
 function C:HandleSlashCommand(msg)
 	local cmd = type(msg) == "string" and (msg:match("^%s*(%S*)") or ""):lower() or ""
-	if cmd == "log" or cmd == "logs" or cmd == "history" then
+	if cmd == "pause" then
+		C:TogglePaused()
+		print("|cffff9933ECF|r", L[C.paused and "Paused" or "Resumed"])
+	elseif cmd == "bubble" then
+		local mode = ({off = "city", city = "all", all = "off"})[C.db.bubbleMode]
+		C:SetSetting("bubbleMode", mode)
+		print(L["Bubble"], L["Bubble_" .. mode])
+	elseif cmd == "sys" then
+		C:OpenSettings("system")
+	elseif cmd == "log" or cmd == "logs" or cmd == "history" then
 		C:OpenSettings("log")
 	elseif cmd == "kw" or cmd == "keyword" or cmd == "keywords" or cmd == "blackword" then
 		C:OpenSettings("keywords")

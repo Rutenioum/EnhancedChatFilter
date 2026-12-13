@@ -1,6 +1,6 @@
 # EnhancedChatFilter Forever
 
-Version: `1.0.0` (SemVer) · Game: World of Warcraft Forever (`Interface 16001`) · Locales: `enUS` / `zhCN` / `zhTW`
+Version: `1.1.0` (SemVer) · Game: World of Warcraft Forever (`Interface 16001`) · Locales: `enUS` / `zhCN` / `zhTW`
 
 Modern standalone chat, keyword, anti-spam, and loot filter for World of Warcraft Forever, with zero AceGUI/AceConfig dependency.
 
@@ -12,10 +12,24 @@ Modern standalone chat, keyword, anti-spam, and loot filter for World of Warcraf
 - **关键词过滤 / Keyword Management**：统一单条与批量录入（中英文逗号、分号、换行），支持普通词、次级关键词（可配阈值 2–5）与 Lua 模式（正则）、分类筛选、实时搜索、一键删除、独立导入导出弹窗，以及**内置实时规则测试框**。
 - **防刷屏与聊天净化 / Anti-Spam & Chat Cleanup**：重复消息过滤（比对最近 30 条发言 + 公共频道 0.6 秒连发拦截）、忙碌玩家、NPC 重复说话、陌生种族语言、成就合并、团队警报/任务通告与可选额外过滤器。
 - **拾取过滤 / Loot Filter**：5 档品质直观选择；支持直接**拖放背包物品**、`Shift+点击` 物品/货币链接、粘贴链接或输入 ID，显示图标与原生悬停提示。
-- **实时拦截日志 / Live 500-Entry Log**：完整浏览最近 500 条被屏蔽记录（职业色、原因分类、搜索、悬停看全文），打开窗口自动实时刷新，支持误杀关键词一键移出/定位。
+- **实时拦截日志 / Live 500-Entry Log**：完整浏览最近 500 条被屏蔽记录（职业色、原因分类、搜索、悬停看全文），打开窗口自动实时刷新，支持单词直接停用、多词选择停用，关键词页可恢复。
 - **快捷入口 / Quick Access**：小地图盾牌图标左键切换设置窗口，支持收纳插件；聊天命令 `/ecf`（`/ecf kw`、`/ecf loot`、`/ecf log`）。
 
 ---
+
+## v1.1.0 使用说明 / Quick guide
+
+| 入口 | 用途 |
+| --- | --- |
+| `/ecf pause` | 暂停或恢复本次会话的消息过滤、成就合并和陌生人组队拦截。重载界面后恢复过滤。 |
+| `/ecf sys` | 管理系统消息和屏幕红字的关键词。默认词表为空，按纯文本匹配，可添加当前语言预设。 |
+| `/ecf bubble` | 依次切换不干预、仅主城关闭、全部关闭。返回不干预时尝试恢复登录时的聊天气泡设置。 |
+| `/ecf general` | 分别设置六类频道的关键词和单人重复规则，以及好友、公会、队伍豁免。 |
+| `/ecf kw` | 取消勾选可停用关键词，重新勾选即可恢复。停用词受自动清理保护，导出时带第四栏 d。 |
+
+首次升级会把旧版组队规则迁移到小队、团队及副本频道。符号过多过滤默认开启，对陌生人的长消息单独生效。跨玩家去重默认关闭，启用后在公共频道、说话、喊话间比较归一化内容，默认窗口 15 秒，可调 5–60 秒，每次重复刷新计时。少于 6 字节的内容和“进组”放行。日志记录被过滤的熟人消息及陌生语言，保留最近 500 条。
+
+Use `/ecf pause` to suspend filtering for this session, `/ecf sys` to manage system and error text, and `/ecf bubble` to cycle bubble modes. In General, configure channel rules and exemptions. Symbol filtering starts enabled. Cross-player duplicate filtering is opt-in. Disable a keyword from the log and re-enable it in Keywords.
 
 ## 安装与设置 / Installation
 
