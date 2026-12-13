@@ -162,18 +162,37 @@ local availableLanguages = {
 local chatLines = {}
 local chatEvents = {["CHAT_MSG_WHISPER"] = 1, ["CHAT_MSG_SAY"] = 2, ["CHAT_MSG_YELL"] = 2, ["CHAT_MSG_EMOTE"] = 2, ["CHAT_MSG_TEXT_EMOTE"] = 2, ["CHAT_MSG_CHANNEL"] = 3, ["CHAT_MSG_PARTY"] = 4, ["CHAT_MSG_PARTY_LEADER"] = 4, ["CHAT_MSG_RAID"] = 4, ["CHAT_MSG_RAID_LEADER"] = 4, ["CHAT_MSG_RAID_WARNING"] = 4, ["CHAT_MSG_INSTANCE_CHAT"] = 4, ["CHAT_MSG_INSTANCE_CHAT_LEADER"] = 4, ["CHAT_MSG_DND"] = 5}
 
+local function IsRaidMarker(tag)
+	local id = tag:lower()
+	if id:match("^rt[1-8]$") then return true end
+	local index = _G.ICON_TAG_LIST and _G.ICON_TAG_LIST[id]
+	return type(index) == "number" and index >= 1 and index <= 8
+end
+
 local function NormalizeMessage(msg)
 	-- remove color/hypelink
 	local filterString = msg:gsub("|H.-|h(.-)|h","%1"):gsub("|A.-|a",""):gsub("|c%x%x%x%x%x%x%x%x",""):gsub("|cn[%w_]+:",""):gsub("|r","")
-	local oriLen = #filterString
-	-- remove utf-8 chars/symbols/raidicon
-	filterString = B.utf8replace(filterString):gsub("{rt%d}","")
+	-- Count actual chat tags before punctuation and spaces are stripped.
+	local markers = 0
+	if filterString:find("{", 1, true) then
+		filterString = filterString:gsub("{([^{}]+)}", function(tag)
+			if IsRaidMarker(tag) then
+				markers = markers + 1
+				return ""
+			end
+		end)
+	end
+	if filterString:find("|T", 1, true) then
+		local textures
+		filterString, textures = filterString:gsub("|TInterface[\\/]TargetingFrame[\\/]UI%-RaidTargetingIcon_[1-8]:[^|]*|t", "")
+		markers = markers + textures
+	end
+	filterString = B.utf8replace(filterString)
 	-- use upper to help repeatFilter, non-regex only
 	local msgLine = filterString:gsub(B.RegexCharList, ""):upper()
-	local annoying = oriLen > 0 and (oriLen - #msgLine) / oriLen or 0
 	-- Keep a usable repeat key even when every byte was a symbol.
 	if msgLine == "" then msgLine = msg end
-	return filterString, msgLine, oriLen, annoying
+	return filterString, msgLine, markers >= 2
 end
 
 local EVENT_CHANNEL_GROUP = {}
@@ -214,10 +233,10 @@ local function ECFfilter(event,msg,player,flags,isExempt,isTrusted)
 	-- player == "" in local defense channel
 	if player == playerName or player == "" or flags == "GM" or flags == "DEV" then return end
 
-	local filterString, msgLine, oriLen, annoying = NormalizeMessage(msg)
+	local filterString, msgLine, tooManyMarkers = NormalizeMessage(msg)
 
 	local db = C.db
-	if db.enableSymbolFilter and Event <= 3 and not isTrusted and annoying >= 0.25 and oriLen >= 30 then
+	if db.enableSymbolFilter and Event <= 3 and not isTrusted and tooManyMarkers then
 		return msgLine, L["ReasonTooManySymbols"], "symbol"
 	end
 	if db.enableAggressive and Event <= 3 and not isTrusted then
@@ -297,10 +316,10 @@ end
 -- Read-only evaluation for the UI rule tester (no side effects on stats/history/repeat cache)
 function B:EvaluateMessagePreview(msg)
 	if type(msg) ~= "string" or msg == "" then return false end
-	local filterString, msgLine, oriLen, annoying = NormalizeMessage(msg)
+	local filterString, msgLine, tooManyMarkers = NormalizeMessage(msg)
 	local db = C.db
 
-	if db.enableSymbolFilter and annoying >= 0.25 and oriLen >= 30 then
+	if db.enableSymbolFilter and tooManyMarkers then
 		return true, L["ReasonTooManySymbols"], "symbol"
 	end
 	if db.enableAggressive and (msg:find("|Hjournal") or msg:find("|HclubTicket")) then

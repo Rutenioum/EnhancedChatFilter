@@ -130,7 +130,7 @@ local function setup(modern, saved, noLibs, failRegistration, withUI, locale, re
  env.C_AddOns = {
   GetAddOnMetadata = function(_, field)
    if field == 'Title' then return 'EnhancedChatFilter Forever' end
-   if field == 'Version' then return '1.1.1' end
+   if field == 'Version' then return '1.1.2' end
   end,
  }
  env.C_CVar = {GetCVar = function(key)
@@ -436,8 +436,8 @@ end)
 test('display name and SemVer version formatting', function()
  local c = setup()
  assert(c:GetDisplayName() == 'EnhancedChatFilter Forever')
- assert(c:GetVersion() == '1.1.1')
- assert(c:FormatVersion() == 'v1.1.1')
+ assert(c:GetVersion() == '1.1.2')
+ assert(c:FormatVersion() == 'v1.1.2')
 end)
 test('enUS acts as default fallback locale on English clients', function()
  local env = setmetatable({GetLocale = function() return 'enUS' end}, {__index = _G})
@@ -540,10 +540,36 @@ test('named colors, invisible characters and English reasons',function()
  end
 end)
 
-test('symbol toggle independent of aggressive filter',function()
+test('punctuation and invalid tags pass the marker filter',function()
  local c,chat=setup()
- local s=string.rep('a!',15)
- assert(c:TestMessage(string.rep('!',30)).blocked)
+ c.db.enableRepeat=false
+ for i,s in ipairs({'+++++','!!!!!!!','~~~~~~~','=1','⭐⭐⭐⭐','{rt0}{rt9}{rt10}','{r t1}{rt1}','{rt1}!!!!!'}) do
+  local msg=string.rep('!',40)..s
+  assert(not c:TestMessage(msg).blocked and not chat('CHAT_MSG_SAY',msg,i))
+ end
+end)
+
+test('all eight raid markers share the two-marker threshold',function()
+ local c,chat,env=setup()
+ c.db.enableRepeat=false
+ for i=1,8 do
+  local tag='{rt'..i..'}'
+  assert(not c:TestMessage(tag).blocked and not chat('CHAT_MSG_CHANNEL',tag,i))
+  assert(c:TestMessage(tag..tag).blocked and chat('CHAT_MSG_CHANNEL',tag..tag,i+10))
+ end
+ env.ICON_TAG_LIST={star=1}
+ for i,s in ipairs({'{rt2}来人{rt6}','{RT8}{rt1}{rt2}','{star}{rt3}',[=[|TInterface\TargetingFrame\UI-RaidTargetingIcon_1:0|t{rt2}]=]}) do
+  assert(c:TestMessage(s).reasonType=='symbol' and chat('CHAT_MSG_WHISPER',s,30+i))
+ end
+end)
+
+test('raid marker exemptions and independent toggle',function()
+ local c,chat=setup()
+ c.db.enableRepeat=false -- isolate the marker rule from same-sender repeats
+ local s='{rt1}{rt8}'
+ assert(not chat('CHAT_MSG_SAY',s,10,'Player-guild'))
+ assert(not chat('CHAT_MSG_SAY',s,11,'Player-friend'))
+ assert(not chat('CHAT_MSG_PARTY',s,12))
  assert(c:TestMessage(s).blocked and chat('CHAT_MSG_SAY',s,1))
  assert(c.blockedHistory[1].reasonType=='symbol')
  assert(not chat('CHAT_MSG_SAY',s,2,'Player-group'))

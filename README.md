@@ -1,6 +1,6 @@
 # EnhancedChatFilter Forever
 
-Version: `1.1.1` (SemVer) · Game: World of Warcraft Forever (`Interface 16001`) · Locales: `enUS` / `zhCN` / `zhTW`
+Version: `1.1.2` (SemVer) · Game: World of Warcraft Forever (`Interface 16001`) · Locales: `enUS` / `zhCN` / `zhTW`
 
 Modern standalone chat, keyword, anti-spam, and loot filter for World of Warcraft Forever, with zero AceGUI/AceConfig dependency.
 
@@ -17,7 +17,7 @@ Modern standalone chat, keyword, anti-spam, and loot filter for World of Warcraf
 
 ---
 
-## v1.1.1 使用说明 / Quick guide
+## v1.1.2 使用说明 / Quick guide
 
 | 入口 | 用途 |
 | --- | --- |
@@ -27,9 +27,9 @@ Modern standalone chat, keyword, anti-spam, and loot filter for World of Warcraf
 | `/ecf general` | 分别设置六类频道的关键词和单人重复规则，以及好友、公会、队伍豁免。 |
 | `/ecf kw` | 取消勾选可停用关键词，重新勾选即可恢复。重新添加停用词会提示恢复数量，普通与次级类型不变时保留原计数。停用词受自动清理保护，导出时带第四栏 d。 |
 
-首次升级会把旧版组队规则迁移到小队、团队及副本频道。符号过多过滤默认开启，对陌生人的长消息单独生效。跨玩家去重默认关闭，启用后在公共频道、说话、喊话间比较归一化内容，默认窗口 15 秒，可调 5–60 秒，每次重复刷新计时。少于 6 字节的内容和“进组”放行。日志记录被过滤的熟人消息及陌生语言，保留最近 500 条。
+首次升级会把旧版组队规则迁移到小队、团队及副本频道。团队标记过多过滤默认开启。陌生人在公共频道、说话、喊话、表情或密语中发送的单条消息，包含至少 2 个团队标记时会被拦截。八种标记合计，重复也算，例如 {rt1}{rt1} 和 {rt2}{rt6}。普通标点不计入，好友、公会成员和当前队友豁免。跨玩家去重默认关闭，启用后在公共频道、说话、喊话间比较归一化内容，默认窗口 15 秒，可调 5–60 秒，每次重复刷新计时。少于 6 字节的内容和“进组”放行。日志记录被过滤的熟人消息及陌生语言，保留最近 500 条。
 
-Use `/ecf pause` to suspend filtering for this session, `/ecf sys` to manage system and error text, and `/ecf bubble` to cycle bubble modes. In General, configure channel rules and exemptions. Symbol filtering starts enabled. Cross-player duplicate filtering is opt-in. Disable a keyword from the log and re-enable it in Keywords.
+Use `/ecf pause` to suspend filtering for this session, `/ecf sys` to manage system and error text, and `/ecf bubble` to cycle bubble modes. In General, configure channel rules and exemptions. The raid marker filter defaults to blocking messages from strangers with at least two markers, including repeated markers. Ordinary punctuation does not count. Cross-player duplicate filtering is opt-in. Disable a keyword from the log and re-enable it in Keywords.
 
 ## 安装与设置 / Installation
 
