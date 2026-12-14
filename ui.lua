@@ -1377,7 +1377,7 @@ local function BuildFaqPage(parent)
 	bar:SetPoint("TOPRIGHT", 0, 0)
 	bar:SetPoint("BOTTOMRIGHT", 0, 0)
 	local cards, limit = {}, 0
-	for i = 1, 3 do
+	for i = 1, 4 do
 		local card = _G.CreateFrame("Frame", nil, content)
 		card:SetWidth(548)
 		SetFlatBackdrop(card, COLORS.cardBg, COLORS.borderDim)

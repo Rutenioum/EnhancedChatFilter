@@ -277,3 +277,5 @@ L["FaqQuestion2"] = "2. 为何我添加关键词时总是会有\"添加失败,�
 L["FaqAnswer2"] = "不要加入标点符号，这些字符会被自动忽略，只需要添加那些汉字。"
 L["FaqQuestion3"] = "3. 正则是什么？"
 L["FaqAnswer3"] = "不知道的请不要用。不知道的请不要用。不知道的请不要用。\n如果你想学习请自行百度/谷歌/豆包/DeepSeek。\nLua的正则符号是%"
+L["FaqQuestion4"] = "4. 作者署名与唯一官方发布地址"
+L["FaqAnswer4"] = "作者：Rutenioum  ｜  许可证：All Rights Reserved\nGitHub：https://github.com/Rutenioum/EnhancedChatFilter\nCurseForge：https://www.curseforge.com/wow/addons/enhancedchatfilter-forever\n以上为本插件唯一官方发布渠道。未经作者书面授权，禁止任何第三方插件平台或插件管理器爬取、镜像、二次打包或重新分发。"

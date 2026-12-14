@@ -1285,25 +1285,25 @@ test('FAQ measures again after hidden zero heights and clamps old scroll offsets
    questions[#questions+1]=card
   end
  end
- assert(#questions==3)
+ assert(#questions==4)
  local content=questions[1].parent
  local sf=content.parent
  local bar
  for _,w in ipairs(env.widgets) do
   if w.parent==sf.parent and w._kind=='Slider' then bar=w end
  end
- assert(not bar:IsShown())
+ assert(bar:IsShown() and bar._max==82)
  assert(c:ShowUI('faq'))
  assert(questions[1]:GetHeight()==202 and questions[1].answer._point[3]==-86)
- assert(questions[2]._point[3]==-212 and questions[3]._point[3]==-424)
- assert(content:GetHeight()==636 and bar:IsShown() and bar._max==174)
+ assert(questions[2]._point[3]==-212 and questions[3]._point[3]==-424 and questions[4]._point[3]==-636)
+ assert(content:GetHeight()==848 and bar:IsShown() and bar._max==386)
  sf:SetVerticalScroll(150)
  for _,card in ipairs(questions) do
   card.question.measuredHeight=-1
   card.answer.measuredHeight=20
  end
  assert(c:ShowUI('general') and c:ShowUI('faq'))
- assert(questions[1]:GetHeight()==104 and content:GetHeight()==342)
+ assert(questions[1]:GetHeight()==104 and content:GetHeight()==456)
  assert(not bar:IsShown() and bar:GetValue()==0 and sf:GetVerticalScroll()==0)
 end)
 

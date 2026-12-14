@@ -276,3 +276,5 @@ L["FaqQuestion2"] = "2. Why does a keyword fail with a stripped character or inv
 L["FaqAnswer2"] = "Enter only the words. The filter ignores punctuation automatically."
 L["FaqQuestion3"] = "3. What is Regex?"
 L["FaqAnswer3"] = "This option uses Lua patterns. Leave it off unless you know how they work.\nSearch for Lua patterns to learn more. The escape character is %."
+L["FaqQuestion4"] = "4. Author & Official Release Channels"
+L["FaqAnswer4"] = "Author: Rutenioum  |  License: All Rights Reserved\nOfficial GitHub: https://github.com/Rutenioum/EnhancedChatFilter\nOfficial CurseForge: https://www.curseforge.com/wow/addons/enhancedchatfilter-forever\nThese are the sole authorized release channels. Unauthorized mirroring, scraping, or redistribution by third-party platforms is prohibited."

@@ -277,3 +277,5 @@ L["FaqQuestion2"] = "2. 為何新增關鍵詞時出現「包含會被自動清�
 L["FaqAnswer2"] = "只需輸入文字，過濾器會自動忽略標點符號。"
 L["FaqQuestion3"] = "3. 什麼是正規表示式？"
 L["FaqAnswer3"] = "此選項使用 Lua 模式。若不熟悉，建議先不要使用。\n可搜尋 Lua 模式的教學。Lua 模式的跳脫符號是 %。"
+L["FaqQuestion4"] = "4. 作者署名與唯一官方發布位址"
+L["FaqAnswer4"] = "作者：Rutenioum  ｜  授權條款：All Rights Reserved\nGitHub：https://github.com/Rutenioum/EnhancedChatFilter\nCurseForge：https://www.curseforge.com/wow/addons/enhancedchatfilter-forever\n以上為本插件唯一官方發布管道。未經作者書面授權，禁止任何第三方插件平台或管理器爬取、鏡像、二次打包或重新分發。"

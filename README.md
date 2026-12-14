@@ -1,8 +1,15 @@
 # EnhancedChatFilter Forever
 
-Version: `1.3.0` (SemVer) · Game: World of Warcraft Forever (`Interface 16001`) · Locales: `enUS` / `zhCN` / `zhTW`
+Version: `1.3.0` (SemVer) · Author: `Rutenioum` · License: `All Rights Reserved` · Game: World of Warcraft Forever (`Interface 16001`) · Locales: `enUS` / `zhCN` / `zhTW`
 
 Modern standalone chat, keyword, anti-spam, and loot filter for World of Warcraft Forever, with zero AceGUI/AceConfig dependency.
+
+> **官方发布声明 / Official Release Notice**
+> - **作者 / Author**：`Rutenioum`
+> - **唯一官方发布地址 / Sole Official Channels**：
+>   - GitHub：https://github.com/Rutenioum/EnhancedChatFilter
+>   - CurseForge：https://www.curseforge.com/wow/addons/enhancedchatfilter-forever
+> - **版权声明 / License**：`All Rights Reserved`。未经作者书面授权，禁止任何第三方插件平台、插件管理器或个人爬取、镜像、二次打包或重新分发本插件。 / Unauthorized scraping, mirroring, repackaging, or redistribution by third-party platforms or addon managers is strictly prohibited.
 
 ---
 
@@ -23,7 +30,7 @@ Modern standalone chat, keyword, anti-spam, and loot filter for World of Warcraf
 - **物品链接过多过滤**。在「常规过滤 → 聊天净化」调整阈值，范围 2–6 件，默认开启且阈值为 4。公共频道、说话、喊话、表情和密语按原消息中的物品链接数量判定，同一件物品重复粘贴也计数。好友、公会成员和当前队友豁免。小队、团队和副本频道可正常发送装备清单。
 - **窗口设置**。拖动标题栏保存位置。在「常规过滤 → 界面设置」以 5% 为步长调节 80%–125% 缩放。「重置窗口」恢复居中和 100% 缩放。
 - **中文常用预设**。简体和繁体中文客户端可在「关键词管理」底部选择附魔代工、宝箱开锁或常见广告，合计 18 条。按组导入时跳过已存在的词，保留原有类型、计数和停用状态。未手动导入前不会启用预设。
-- **FAQ**。查看账号间复制关键词、输入字符限制和 Lua 模式说明。
+- **FAQ**。查看账号间复制关键词、输入字符限制、Lua 模式说明，以及作者署名与唯一官方发布渠道声明。
 
 Right-click a player or use `/ecf block First Last` to block their chat and group invitations. Manage the list with `/ecf players`. Manual blocks override relationship exemptions and respect pause. General settings include an item link limit (4 by default, adjustable from 2 to 6), window scaling (80%–125%) and a reset button. Drag the title bar to save the window position. Open `/ecf faq` for help.
 

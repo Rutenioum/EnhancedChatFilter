@@ -1,3 +1,22 @@
-This addon, excluding third-party resources, is released into the public domain.
+EnhancedChatFilter Forever — All Rights Reserved
+Copyright (c) 2026 Rutenioum. All rights reserved.
 
-Anyone is free to copy, modify, publish, use, or distribute this addon.
+Official Release Channels (Sole Authorized Sources):
+- GitHub:     https://github.com/Rutenioum/EnhancedChatFilter
+- CurseForge: https://www.curseforge.com/wow/addons/enhancedchatfilter-forever
+
+This derivative distribution, including its standalone UI, new filtering modules,
+localization updates, and documentation created by Rutenioum, is protected under
+All Rights Reserved.
+
+Without prior written permission from the author (Rutenioum), no third-party
+platform, addon manager, website, or individual may scrape, mirror, repackage,
+re-upload, or redistribute this addon (whether for commercial or non-commercial
+purposes).
+
+Third-Party & Upstream Notices:
+- This addon is modified from EnhancedChatFilterMODFix by Rubgrsch and the
+  original EnhancedChatFilter by eucalyptisch (with early Chinese localization
+  contributions by szpunk), which were released into the public domain.
+- Bundled third-party libraries under Libs/ retain their respective original
+  licenses (see each library directory for details).
