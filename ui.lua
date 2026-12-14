@@ -699,6 +699,7 @@ local function RefreshHeaderAndSidebar()
 		ui.headerBadge:SetText(format(L["SessionBlockedBadge"], FormatBlockedCount(stats.blockedCount)))
 	end
 	if ui.navBadges then
+		ui.navBadges.players:SetText(tostring(stats.manualPlayerCount))
 		if ui.navBadges.keywords then ui.navBadges.keywords:SetText(tostring(stats.keywordCount)) end
 		if ui.navBadges.log then ui.navBadges.log:SetText(tostring(stats.historyCount)) end
 		if ui.navBadges.loot then
@@ -729,6 +730,37 @@ local function BuildGeneralPage(parent)
 
 	local y = 0
 	local rows = {}
+	local steppers = {}
+	local function CreateStepper(card, item)
+		local row = _G.CreateFrame("Frame", nil, card)
+		row:SetHeight(item.height)
+		CreateLabel(row, item.title, "GameFontHighlightSmall", COLORS.muted):SetPoint("LEFT", 36, 0)
+		local function Step(delta, x)
+			local btn = CreateButton(row, delta > 0 and "+" or "-", 24, 22, "default", function()
+				C:SetSetting(item.key, C:GetSetting(item.key) + delta)
+			end)
+			btn:SetPoint("LEFT", x, 0)
+			return btn
+		end
+		local down, up = Step(-item.step, 212), Step(item.step, 310)
+		local label = CreateLabel(row, "", "GameFontHighlightSmall", COLORS.text)
+		label:SetPoint("CENTER", row, "LEFT", 273, 0)
+		if item.key == "uiScale" then
+			CreateButton(row, L["ResetLayout"], 128, 24, "default", function()
+				C:ResetWindowLayout()
+			end):SetPoint("RIGHT", -12, 0)
+		end
+		steppers[#steppers+1] = function()
+			local value = C:GetSetting(item.key)
+			local disabled = item.key == "itemLinkThreshold" and not C.db.enableItemLinkFilter
+			label:SetText(format(item.fmt, floor(value * item.factor + 0.5)))
+			label:SetAlpha(disabled and 0.4 or 1)
+			down:SetDisabledState(disabled or value <= item.low)
+			up:SetDisabledState(disabled or value >= item.high)
+		end
+		return row
+	end
+
 	local function AddSectionCard(title, items)
 		local cardHeight = 32
 		for _, item in ipairs(items) do
@@ -752,13 +784,17 @@ local function BuildGeneralPage(parent)
 
 		local rowY = -32
 		for _, item in ipairs(items) do
-			local row = CreateOptionRow(card, item.title, item.subtitle, item.tooltip, item, function(checked)
-				C:SetSetting(item.key, checked)
-				page:Refresh()
-			end)
+			local row
+			if item.step then
+				row = CreateStepper(card, item)
+			else
+				row = CreateOptionRow(card, item.title, item.subtitle, item.tooltip, item, function(checked)
+					C:SetSetting(item.key, checked)
+				end)
+				rows[item.key] = row
+			end
 			row:SetPoint("TOPLEFT", 4, rowY)
 			row:SetPoint("TOPRIGHT", -4, rowY)
-			rows[item.key] = row
 			rowY = rowY - (item.height or 40)
 		end
 		y = y - cardHeight - 10
@@ -770,6 +806,8 @@ local function BuildGeneralPage(parent)
 		{key = "enableMSF", title = L["MonsterSay"], subtitle = L["SubMonsterSay"], tooltip = L["MonsterSayFilterTooltip"]},
 		{key = "enableLanguage", title = L["BlockOtherLanguages"], subtitle = L["SubOtherLanguages"], tooltip = L["BlockOtherLanguagesTooltip"]},
 		{key = "enableSymbolFilter", title = L["Symbols"], subtitle = L["SymbolHint"], tooltip = L["SymbolHint"]},
+		{key = "enableItemLinkFilter", title = L["ItemLinks"], subtitle = L["ItemLinksHint"], tooltip = L["ItemLinksTooltip"]},
+		{key = "itemLinkThreshold", title = L["LinkThreshold"], height = 30, step = 1, low = 2, high = 6, fmt = L["LinksFmt"], factor = 1},
 		{key = "enableAggressive", title = L["Aggressive"], subtitle = L["SubAggressive"], tooltip = L["AggressiveTooltip"], dangerTag = L["HighFalsePositiveTag"]},
 	})
 
@@ -859,6 +897,7 @@ local function BuildGeneralPage(parent)
 
 	AddSectionCard(L["SectionInterface"], {
 		{key = "minimapButton", title = L["MinimapButton"], subtitle = L["SubMinimapButton"], tooltip = L["MinimapButtonTooltip"]},
+		{key = "uiScale", title = L["WindowScale"], height = 34, step = 0.05, low = 0.8, high = 1.25, fmt = "%d%%", factor = 100},
 	})
 
 	local totalHeight = -y
@@ -887,6 +926,7 @@ local function BuildGeneralPage(parent)
 		for key, row in pairs(rows) do
 			row:SetChecked(C:GetSetting(key))
 		end
+		for _, update in ipairs(steppers) do update() end
 		for _, update in ipairs(cells) do update() end
 		local n = C.db.crossRepeatWindow
 		seconds:SetText(format(L["Seconds"], n))
@@ -898,6 +938,55 @@ local function BuildGeneralPage(parent)
 	end
 
 	return page
+end
+
+local function CreatePresetKeywordsModal(page, onImport)
+	local overlay = _G.CreateFrame("Frame", nil, page)
+	overlay:SetAllPoints()
+	overlay:SetFrameLevel(page:GetFrameLevel()+20)
+	overlay:EnableMouse(true)
+	SetFlatBackdrop(overlay, {0,0,0,0.60}, {0,0,0,0})
+	overlay:Hide()
+	page:SetScript("OnHide", function() overlay:Hide() end)
+
+	local panel = _G.CreateFrame("Frame", nil, overlay)
+	panel:SetSize(460, 300)
+	panel:SetPoint("CENTER", 0, 0)
+	SetFlatBackdrop(panel, COLORS.windowBg, COLORS.accent)
+	CreateLabel(panel, L["KeywordPresets"], "GameFontNormalLarge", COLORS.accent):SetPoint("TOPLEFT", 16, -14)
+	CreateLabel(panel, L["PresetHelp"], "GameFontHighlightSmall", COLORS.muted):SetPoint("TOPLEFT", 16, -42)
+	local boxes = {}
+	local submit = CreateButton(panel, L["MergePresets"], 108, 26, "primary", function()
+		local selected = {}
+		for id, box in pairs(boxes) do selected[id] = box:GetChecked() end
+		overlay:Hide()
+		onImport(C:ImportKeywordPresets(selected))
+	end)
+	submit:SetPoint("BOTTOMRIGHT", -114, 12)
+	CreateButton(panel, L["Cancel"], 88, 26, "default", function() overlay:Hide() end):SetPoint("BOTTOMRIGHT", -16, 12)
+	local function Update()
+		for _, box in pairs(boxes) do
+			if box:GetChecked() then return submit:SetDisabledState(false) end
+		end
+		submit:SetDisabledState(true)
+	end
+	for i, pack in ipairs(C:GetKeywordPresets()) do
+		local y = -62 - (i-1)*64
+		local box = CreateCompactCheckbox(panel, pack.title, nil, Update)
+		box:SetWidth(420)
+		box:SetPoint("TOPLEFT", 16, y)
+		box:SetChecked(true)
+		boxes[pack.id] = box
+		local words = {}
+		for _, kind in ipairs({"regex", "normal", "lesser"}) do
+			for _, word in ipairs(pack[kind] or {}) do words[#words+1] = word end
+		end
+		local preview = CreateLabel(panel, tconcat(words, "、"), "GameFontHighlightSmall", COLORS.muted)
+		preview:SetWidth(400)
+		preview:SetWordWrap(true)
+		preview:SetPoint("TOPLEFT", 38, y-26)
+	end
+	return overlay
 end
 
 local function BuildKeywordsPage(parent)
@@ -1071,6 +1160,19 @@ local function BuildKeywordsPage(parent)
 	footer:SetPoint("BOTTOMRIGHT", 0, 0)
 	SetFlatBackdrop(footer, COLORS.cardBg, COLORS.borderDim)
 
+	if C:IsChineseLocale() then
+		local modal
+		CreateButton(footer, L["KeywordPresets"], 86, 24, "default", function()
+			if not modal then
+				modal = CreatePresetKeywordsModal(page, function(added, skipped)
+					SetFeedback(format(L["PresetResult"], added, skipped), COLORS.success)
+					page:Refresh()
+				end)
+			end
+			modal:Show()
+		end):SetPoint("TOPRIGHT", -12, -8)
+	end
+
 	local groupCheck = CreateButton(footer, L["ChannelsLink"], 124, 24, "default", function()
 		ui:SelectTab("general")
 		ui.pages.general:JumpToChannels()
@@ -1182,6 +1284,124 @@ local function BuildKeywordsPage(parent)
 		self:Refresh()
 	end
 
+	return page
+end
+
+local function BuildPlayersPage(parent)
+	local page = _G.CreateFrame("Frame", nil, parent)
+	page:SetAllPoints()
+	local panel = _G.CreateFrame("Frame", nil, page)
+	panel:SetSize(562, 68)
+	panel:SetPoint("TOPLEFT", 0, 0)
+	SetFlatBackdrop(panel, COLORS.cardBg, COLORS.borderDim)
+	local input = CreateInputBox(panel, 392, 28, L["PlayerPlaceholder"])
+	input:SetPoint("TOPLEFT", 12, -8)
+	local status = CreateLabel(panel, L["PlayerHelp"], "GameFontHighlightSmall", COLORS.muted)
+	status:SetPoint("BOTTOMLEFT", 12, 9)
+	status:SetWidth(538)
+	status:SetWordWrap(false)
+	local function Add()
+		local ok, result = C:AddManualBlockedPlayer(input:GetText())
+		status:SetText(ok and format(L["PlayerAdded"], result) or result)
+		if ok then
+			input:SetText("")
+			input:UpdatePlaceholder()
+		end
+	end
+	input:SetScript("OnEnterPressed", Add)
+	CreateButton(panel, L["AddPlayer"], 136, 28, "primary", Add):SetPoint("TOPRIGHT", -12, -8)
+	local search = CreateInputBox(page, 310, 28, L["PlayerSearch"])
+	search:SetPoint("TOPLEFT", 0, -76)
+	search._onChanged = function() page:Refresh() end
+	local count = CreateLabel(page, "", "GameFontHighlightSmall", COLORS.muted)
+	count:SetPoint("TOPLEFT", 326, -84)
+	local clear = CreateButton(page, L["ClearUp"], 86, 26, "danger", function()
+		ui.confirmModal:ShowConfirm(L["ClearUp"], L["ClearPlayers"], function()
+			C:ClearManualBlockedPlayers()
+			status:SetText(L["PlayerHelp"])
+		end)
+	end)
+	clear:SetPoint("TOPRIGHT", 0, -77)
+	local list = CreateVirtualList(page, 562, 350, 28, L["NoPlayers"], function(row)
+		row.nameText = CreateLabel(row, "", "GameFontHighlight", COLORS.text)
+		row.nameText:SetWidth(335)
+		row.nameText:SetWordWrap(false)
+		row.nameText:SetPoint("LEFT", 12, 0)
+		row.added = CreateLabel(row, "", "GameFontHighlightSmall", COLORS.muted)
+		row.added:SetPoint("RIGHT", -48, 0)
+		CreateButton(row, "×", 24, 20, "danger", function()
+			local item = row._item
+			if item and C:RemoveManualBlockedPlayer(item.key) then status:SetText(format(L["PlayerRemoved"], item.name)) end
+		end):SetPoint("RIGHT", -6, 0)
+	end, function(row, item)
+		row.nameText:SetText(item.name)
+		local stamp = item.added
+		local now = time and time() or 0
+		local text = "—"
+		if stamp > 0 and stamp <= now then
+			if now - stamp < 86400 then text = C:FormatTimeAgo(stamp, now)
+			elseif date then text = date("%Y-%m-%d", stamp) end
+		end
+		row.added:SetText(text)
+	end)
+	list.frame:SetPoint("TOPLEFT", 0, -112)
+	function page:Refresh(keep)
+		local query = search:GetText() or ""
+		local entries, total = C:GetManualBlockedPlayerEntries(query)
+		count:SetText(format("%d / %d", #entries, total))
+		clear:SetDisabledState(total == 0)
+		list:SetEmptyText(query ~= "" and L["NoSearchMatches"] or L["NoPlayers"])
+		list:SetData(entries, keep)
+		RefreshHeaderAndSidebar()
+	end
+	return page
+end
+
+function C:OnManualBlockedPlayersChanged()
+	if not ui.frame or not ui.frame:IsShown() then return end
+	if ui.activeTab == "players" then ui.pages.players:Refresh(true)
+	else RefreshHeaderAndSidebar() end
+end
+
+local function BuildFaqPage(parent)
+	local page = _G.CreateFrame("Frame", nil, parent)
+	page:SetAllPoints()
+	local sf = _G.CreateFrame("ScrollFrame", nil, page)
+	sf:SetPoint("TOPLEFT", 0, 0)
+	sf:SetPoint("BOTTOMRIGHT", -12, 0)
+	sf:EnableMouseWheel(true)
+	local content = _G.CreateFrame("Frame", nil, sf)
+	content:SetWidth(548)
+	sf:SetScrollChild(content)
+	local bar = CreateSlimScrollBar(page, function(value) sf:SetVerticalScroll(value) end)
+	bar:SetPoint("TOPRIGHT", 0, 0)
+	bar:SetPoint("BOTTOMRIGHT", 0, 0)
+	local height = 0
+	for i = 1, 3 do
+		local card = _G.CreateFrame("Frame", nil, content)
+		card:SetPoint("TOPLEFT", 0, -height)
+		card:SetWidth(548)
+		SetFlatBackdrop(card, COLORS.cardBg, COLORS.borderDim)
+		local function Paragraph(key, font, color, top)
+			local label = CreateLabel(card, L[key..i], font, color)
+			label:SetWidth(516)
+			label:SetWordWrap(true)
+			label:SetPoint("TOPLEFT", 16, -top)
+			return top + (label.GetStringHeight and label:GetStringHeight() or 42)
+		end
+		local titleEnd = Paragraph("FaqQuestion", "GameFontNormal", COLORS.accent, 14)
+		local bottom = Paragraph("FaqAnswer", "GameFontHighlight", COLORS.text, titleEnd+12) + 16
+		card:SetHeight(bottom)
+		height = height + bottom + 10
+	end
+	content:SetHeight(height)
+	local limit = max(0, height - 462)
+	bar:SetMinMaxValues(0, limit)
+	if limit == 0 then bar:Hide() end
+	sf:SetScript("OnMouseWheel", function(_, delta)
+		bar:SetValue(max(0, min(limit, bar:GetValue()-delta*32)))
+	end)
+	function page:Refresh() RefreshHeaderAndSidebar() end
 	return page
 end
 
@@ -1706,13 +1926,26 @@ local function BuildLogPage(parent)
 	return page
 end
 
+function C:ApplyWindowLayout()
+	local frame = ui.frame
+	if not frame then return end
+	local layout = self.db.ui
+	if frame.SetScale then frame:SetScale(layout.scale) end
+	if frame.ClearAllPoints then frame:ClearAllPoints() end
+	local p = layout.point
+	if p then
+		frame:SetPoint(p.point, _G.UIParent, p.relativePoint, p.x, p.y)
+	else
+		frame:SetPoint("CENTER", 0, 20)
+	end
+end
+
 local function EnsureMainFrame()
 	if ui.frame then return ui.frame end
 	if not _G.CreateFrame then return nil end
 
 	local frame = _G.CreateFrame("Frame", "EnhancedChatFilterForeverFrame", _G.UIParent)
 	frame:SetSize(760, 540)
-	frame:SetPoint("CENTER", 0, 20)
 	if frame.SetFrameStrata then frame:SetFrameStrata("DIALOG") end
 	if frame.SetMovable then frame:SetMovable(true) end
 	if frame.SetClampedToScreen then frame:SetClampedToScreen(true) end
@@ -1736,7 +1969,13 @@ local function EnsureMainFrame()
 	header:EnableMouse(true)
 	if header.RegisterForDrag then header:RegisterForDrag("LeftButton") end
 	header:SetScript("OnDragStart", function() if frame.StartMoving then frame:StartMoving() end end)
-	header:SetScript("OnDragStop", function() if frame.StopMovingOrSizing then frame:StopMovingOrSizing() end end)
+	header:SetScript("OnDragStop", function()
+		if frame.StopMovingOrSizing then frame:StopMovingOrSizing() end
+		if frame.GetPoint then
+			local point, _, relativePoint, x, y = frame:GetPoint(1)
+			C:SaveWindowPosition(point, relativePoint, x, y)
+		end
+	end)
 	SetFlatBackdrop(header, COLORS.headerBg, {0, 0, 0, 0})
 
 	local headerLine = header:CreateTexture(nil, "BORDER")
@@ -1783,18 +2022,20 @@ local function EnsureMainFrame()
 	local navDefs = {
 		{key = "general", label = L["TabGeneral"]},
 		{key = "keywords", label = L["TabKeywords"], badge = true},
+		{key = "players", label = L["TabPlayers"], badge = true},
 		{key = "system", label = L["TabSystem"], badge = true},
 		{key = "loot", label = L["TabLoot"], badge = true},
 		{key = "log", label = L["TabLog"], badge = true},
+		{key = "faq", label = L["TabFAQ"]},
 	}
 	ui.navButtons = {}
 	ui.navBadges = {}
 
 	for i, def in ipairs(navDefs) do
 		local nav = _G.CreateFrame("Button", nil, sidebar)
-		nav:SetPoint("TOPLEFT", 8, -14 - (i - 1) * 44)
-		nav:SetPoint("TOPRIGHT", -8, -14 - (i - 1) * 44)
-		nav:SetHeight(38)
+		nav:SetPoint("TOPLEFT", 8, -14 - (i - 1) * 39)
+		nav:SetPoint("TOPRIGHT", -8, -14 - (i - 1) * 39)
+		nav:SetHeight(34)
 		SetFlatBackdrop(nav, {0, 0, 0, 0}, {0, 0, 0, 0})
 
 		local indicator = nav:CreateTexture(nil, "OVERLAY")
@@ -1842,6 +2083,8 @@ local function EnsureMainFrame()
 	ui.pages = {
 		general  = BuildGeneralPage(contentArea),
 		keywords = BuildKeywordsPage(contentArea),
+		players  = BuildPlayersPage(contentArea),
+		faq      = BuildFaqPage(contentArea),
 		system   = BuildSystemPage(contentArea),
 		loot     = BuildLootPage(contentArea),
 		log      = BuildLogPage(contentArea),
@@ -1851,6 +2094,7 @@ local function EnsureMainFrame()
 	end)
 
 	ui.frame = frame
+	C:ApplyWindowLayout()
 	return frame
 end
 

@@ -1,6 +1,6 @@
 # EnhancedChatFilter Forever
 
-Version: `1.2.0` (SemVer) · Game: World of Warcraft Forever (`Interface 16001`) · Locales: `enUS` / `zhCN` / `zhTW`
+Version: `1.3.0` (SemVer) · Game: World of Warcraft Forever (`Interface 16001`) · Locales: `enUS` / `zhCN` / `zhTW`
 
 Modern standalone chat, keyword, anti-spam, and loot filter for World of Warcraft Forever, with zero AceGUI/AceConfig dependency.
 
@@ -17,7 +17,15 @@ Modern standalone chat, keyword, anti-spam, and loot filter for World of Warcraf
 
 ---
 
-## v1.2.0 使用说明 / Quick guide
+## v1.3.0 使用说明 / Quick guide
+
+- **屏蔽玩家**。在聊天框、频道成员列表或玩家头像上右键选择「加入 ECF 屏蔽名单」，也可输入 `/ecf block 名 姓`。名单可搜索、移除和清空。手动屏蔽优先于关系豁免与频道矩阵，覆盖插件已监听的聊天频道，并自动拒绝对方的组队邀请。消息计入拦截日志，自动违规分保持独立。暂停过滤时一并暂停。若客户端没有右键菜单接口，请使用命令或管理页。
+- **物品链接过多过滤**。在「常规过滤 → 聊天净化」调整阈值，范围 2–6 件，默认开启且阈值为 4。公共频道、说话、喊话、表情和密语按原消息中的物品链接数量判定，同一件物品重复粘贴也计数。好友、公会成员和当前队友豁免。小队、团队和副本频道可正常发送装备清单。
+- **窗口设置**。拖动标题栏保存位置。在「常规过滤 → 界面设置」以 5% 为步长调节 80%–125% 缩放。「重置窗口」恢复居中和 100% 缩放。
+- **中文常用预设**。简体和繁体中文客户端可在「关键词管理」底部选择附魔代工、宝箱开锁或常见广告，合计 18 条。按组导入时跳过已存在的词，保留原有类型、计数和停用状态。未手动导入前不会启用预设。
+- **FAQ**。查看账号间复制关键词、输入字符限制和 Lua 模式说明。
+
+Right-click a player or use `/ecf block First Last` to block their chat and group invitations. Manage the list with `/ecf players`. Manual blocks override relationship exemptions and respect pause. General settings include an item link limit (4 by default, adjustable from 2 to 6), window scaling (80%–125%) and a reset button. Drag the title bar to save the window position. Open `/ecf faq` for help.
 
 **合并消息内重复内容** 默认开启，可在「常规过滤 → 防刷屏设置」关闭。公共频道、说话和喊话中，连续重复的短语或相同链接只显示一份。例如 `25H奥杜尔来奶萨来奶萨来奶萨` 显示为 `[简] 25H奥杜尔来奶萨`。纯数字、纯标点和短消息受到保护。可在关键词页的规则测试框预览。
 
@@ -27,6 +35,9 @@ Modern standalone chat, keyword, anti-spam, and loot filter for World of Warcraf
 
 | 入口 | 用途 |
 | --- | --- |
+| `/ecf players` 或 `/ecf block` | 管理手动屏蔽名单。 |
+| `/ecf block 玩家名` | 屏蔽玩家，支持含空格的名字及跨服名称。 |
+| `/ecf faq` | 打开常见问题。 |
 | `/ecf pause` | 暂停或恢复本次会话的消息过滤、成就合并和陌生人组队拦截。重载界面后恢复过滤。 |
 | `/ecf sys` | 管理系统消息和屏幕红字的关键词。默认词表为空，按纯文本匹配，可添加当前语言预设。 |
 | `/ecf bubble` | 依次切换不干预、仅主城关闭、全部关闭。离开主城或停止接管时恢复原设置。若始终无法读取原值，仅在成功隐藏过气泡后回退为开启。 |

@@ -17,6 +17,9 @@ local CURRENCY = _G.CURRENCY or "CURRENCY"
 
 -- Default Options
 local defaults = {
+	manualBlockedPlayers = {},
+	enableItemLinkFilter = true, itemLinkThreshold = 4,
+	ui = {scale = 1},
 	enableSymbolFilter = true,
 	enableSystemFilter = true, enableUIErrorsFilter = true, systemWordList = {},
 	bubbleMode = "off", enableCrossRepeat = false, crossRepeatWindow = 15,
@@ -130,6 +133,123 @@ local function RefreshKeywordCleanupFlag()
 	C.shouldEnableKeywordCleanup = sum > 50
 end
 
+local anchors = {TOPLEFT=true, TOP=true, TOPRIGHT=true, LEFT=true, CENTER=true,
+	RIGHT=true, BOTTOMLEFT=true, BOTTOM=true, BOTTOMRIGHT=true}
+
+local function Finite(n)
+	return type(n) == "number" and n > -math.huge and n < math.huge
+end
+
+local function WindowScale(value)
+	local n = tonumber(value)
+	return Finite(n) and max(16, min(25, floor(n*20 + 0.5))) / 20 or 1
+end
+
+local function LinkThreshold(value)
+	local n = tonumber(value)
+	return Finite(n) and max(2, min(6, floor(n))) or 4
+end
+
+local function ValidPosition(p)
+	return type(p) == "table" and anchors[p.point] and anchors[p.relativePoint] and Finite(p.x) and Finite(p.y)
+end
+
+function C:SaveWindowPosition(point, relativePoint, x, y)
+	local p = {point=point, relativePoint=relativePoint, x=x, y=y}
+	if not ValidPosition(p) then return end
+	p.x, p.y = floor(x+0.5), floor(y+0.5)
+	self.db.ui.point = p
+end
+
+function C:ResetWindowLayout()
+	self.db.ui.point = nil
+	self:SetSetting("uiScale", 1)
+end
+
+local function RealmKey(name)
+	return (name:gsub("%s+", "")):lower()
+end
+
+function C:NormalizePlayerName(input, server)
+	if not B:IsReadable(input) or type(input) ~= "string" then return end
+	local name = Trim(input):gsub("%s+", " ")
+	if name == "" or name:find("|", 1, true) then return end
+	if not name:find("[- ]") and B:IsReadable(server) and Trim(server) ~= "" then
+		name = name .. "-" .. Trim(server)
+	end
+	local short, realm = name:match("^([^%-]+)%-(.+)$")
+	if short then
+		local home = GetRealmName()
+		if B:IsReadable(home) and type(home) == "string" and RealmKey(home) == RealmKey(realm) then
+			name = short
+		else
+			name = short .. "-" .. realm:gsub("%s+", "")
+		end
+	end
+	return name:lower(), name
+end
+
+function C:IsOwnPlayer(key)
+	return key and key == self:NormalizePlayerName(GetUnitName("player"))
+end
+
+function C:IsPlayerManuallyBlocked(name, server)
+	local list = self.db and self.db.manualBlockedPlayers
+	if not list or not next(list) then return false end
+	local key = self:NormalizePlayerName(name, server)
+	return key ~= nil and list[key] ~= nil
+end
+
+local function PlayersChanged()
+	if C.OnManualBlockedPlayersChanged then pcall(C.OnManualBlockedPlayersChanged, C) end
+end
+
+function C:AddManualBlockedPlayer(name, server)
+	local key, display = self:NormalizePlayerName(name, server)
+	if not key then return false, L["PlayerInvalid"] end
+	if self:IsOwnPlayer(key) then return false, L["PlayerSelf"] end
+	if self.db.manualBlockedPlayers[key] then return false, L["PlayerDuplicate"] end
+	self.db.manualBlockedPlayers[key] = {name=display, added=time and time() or 0}
+	PlayersChanged()
+	return true, display
+end
+
+function C:RemoveManualBlockedPlayer(name)
+	local key = self:NormalizePlayerName(name)
+	if not key or not self.db.manualBlockedPlayers[key] then return false end
+	self.db.manualBlockedPlayers[key] = nil
+	PlayersChanged()
+	return true
+end
+
+function C:ToggleManualBlockedPlayer(name, server)
+	local key, display = self:NormalizePlayerName(name, server)
+	if key and self:RemoveManualBlockedPlayer(key) then return false, display end
+	local ok, result = self:AddManualBlockedPlayer(name, server)
+	if ok then return true, result end
+	return nil, result
+end
+
+function C:ClearManualBlockedPlayers()
+	self.db.manualBlockedPlayers = {}
+	PlayersChanged()
+end
+
+function C:GetManualBlockedPlayerEntries(search)
+	local entries, total, query = {}, 0, Trim(search):lower()
+	for key, entry in pairs(self.db.manualBlockedPlayers) do
+		total = total + 1
+		if key:find(query, 1, true) then
+			entries[#entries+1] = {key=key, name=entry.name, added=entry.added}
+		end
+	end
+	sort(entries, function(a,b)
+		if a.added == b.added then return a.name < b.name end
+		return a.added > b.added
+	end)
+	return entries, total
+end
+
 -- Initialize and convert old config to new one
 B:AddInitScript(function()
 	if type(ecfDB) ~= "table" or next(ecfDB) == nil then
@@ -144,7 +264,7 @@ B:AddInitScript(function()
 		if C.db[k] == nil then C.db[k] = CopyDefaults(v) end
 	end
 	local db = C.db
-	for _, key in ipairs({"enableSymbolFilter", "enableSystemFilter", "enableUIErrorsFilter", "enableCrossRepeat", "enableMergeRepeat", "blackWordFilterGroup", "repeatFilterGroup"}) do
+	for _, key in ipairs({"enableItemLinkFilter", "enableSymbolFilter", "enableSystemFilter", "enableUIErrorsFilter", "enableCrossRepeat", "enableMergeRepeat", "blackWordFilterGroup", "repeatFilterGroup"}) do
 		if type(db[key]) ~= "boolean" then db[key] = defaults[key] end
 	end
 	local function repair(target, template)
@@ -153,7 +273,22 @@ B:AddInitScript(function()
 			if type(v) == "table" then repair(target[k], v) end
 		end
 	end
-	repair(db, {channelMatrix = defaults.channelMatrix, exemptions = defaults.exemptions, systemWordList = {}})
+	repair(db, {channelMatrix = defaults.channelMatrix, exemptions = defaults.exemptions,
+		systemWordList = {}, manualBlockedPlayers = {}, ui = {}})
+	db.itemLinkThreshold = LinkThreshold(db.itemLinkThreshold)
+	db.ui.scale = WindowScale(db.ui.scale)
+	if not ValidPosition(db.ui.point) then db.ui.point = nil end
+	local players = {}
+	for key, entry in pairs(db.manualBlockedPlayers) do
+		if Trim(key) ~= "" and type(entry) == "table" then
+			local normalized, display = C:NormalizePlayerName(entry.name)
+			if normalized then
+				local added = tonumber(entry.added)
+				players[normalized] = {name=display, added=Finite(added) and added or 0}
+			end
+		end
+	end
+	db.manualBlockedPlayers = players
 	if migrate then
 		for _, group in ipairs({"party", "raid", "instance"}) do
 			local row = db.channelMatrix[group]
@@ -230,6 +365,7 @@ end
 
 function C:GetSetting(key)
 	if not C.db then return nil end
+	if key == "uiScale" then return C.db.ui.scale end
 	if key == "minimapButton" then
 		return not C.db.minimap.hide
 	elseif key == "autoCleanup" then
@@ -248,6 +384,11 @@ function C:SetSetting(key, value)
 			for _, v in pairs(C.db.blackWordList) do v.count = nil end
 		end
 		RefreshKeywordCleanupFlag()
+	elseif key == "itemLinkThreshold" then
+		C.db.itemLinkThreshold = LinkThreshold(value)
+	elseif key == "uiScale" then
+		C.db.ui.scale = WindowScale(value)
+		if C.ApplyWindowLayout then C:ApplyWindowLayout() end
 	elseif key == "lesserBlackWordThreshold" then
 		local n = floor(tonumber(value) or 3)
 		if n < 2 then n = 2 elseif n > 5 then n = 5 end
@@ -275,6 +416,8 @@ function C:SetSetting(key, value)
 end
 
 function C:GetGeneralStats()
+	local playerCount = 0
+	if self.db then for _ in pairs(self.db.manualBlockedPlayers) do playerCount = playerCount + 1 end end
 	local disabled = 0
 	local keywordCount, lesserCount, regexCount = 0, 0, 0
 	if C.db and C.db.blackWordList then
@@ -291,6 +434,7 @@ function C:GetGeneralStats()
 		lesserCount = lesserCount,
 		regexCount = regexCount,
 		blockedCount = C.sessionBlockedCount or 0,
+		manualPlayerCount = playerCount,
 		historyCount = C.blockedHistory and #C.blockedHistory or 0,
 	}
 end
@@ -335,6 +479,49 @@ function C:BatchAddBlackWords(text, isRegex, isLesser)
 		end
 	end
 	return #addedKeys, failedWords, addedKeys, restored
+end
+
+function C:IsChineseLocale()
+	local locale = GetLocale and GetLocale()
+	return locale == "zhCN" or locale == "zhTW"
+end
+
+function C:GetKeywordPresets()
+	if not self:IsChineseLocale() then return {} end
+	local tw = GetLocale() == "zhTW"
+	return {
+		{id="enchant", title=L["PresetEnchant"], lesser=tw
+			and {"附魔","100治療","65法強","十字軍","啟示","恢復","洞察","灼熱"}
+			or {"附魔","100治疗","65法强","十字军","启示","恢复","洞察","灼热"}},
+		{id="lockbox", title=L["PresetLockbox"], lesser=tw
+			and {"恆金寶箱","瑟銀寶箱","秘銀寶箱"} or {"恒金宝箱","瑟银宝箱","秘银宝箱"}},
+		{id="ads", title=L["PresetAds"], regex={tw and "代.+練" or "代.+练"},
+			normal=tw and {"全需","打工已滿","暗矛紅果","點菜","睡袋任務"}
+				or {"全需","打工已满","暗矛红果","点菜","睡袋任务"},
+			lesser={tw and "老闆" or "老板"}},
+	}
+end
+
+function C:ImportKeywordPresets(packIds)
+	local selected, added, skipped = {}, 0, 0
+	for key, value in pairs(packIds or {}) do
+		if type(key) == "number" then selected[value] = true else selected[key] = value end
+	end
+	for _, pack in ipairs(self:GetKeywordPresets()) do
+		if not packIds or selected[pack.id] then
+			for _, kind in ipairs({"regex", "normal", "lesser"}) do
+				for _, word in ipairs(pack[kind] or {}) do
+					local key = kind == "regex" and word or word:upper()
+					if self.db.blackWordList[key] then
+						skipped = skipped + 1
+					elseif self:AddBlackWord(word, kind == "regex", kind == "lesser") then
+						added = added + 1
+					end
+				end
+			end
+		end
+	end
+	return added, skipped
 end
 
 function C:SetBlackWordEnabled(key, enabled)
@@ -788,7 +975,14 @@ end
 
 function C:HandleSlashCommand(msg)
 	local cmd = type(msg) == "string" and (msg:match("^%s*(%S*)") or ""):lower() or ""
-	if cmd == "pause" then
+	if cmd == "players" or cmd == "faq" then
+		C:OpenSettings(cmd)
+	elseif cmd == "block" then
+		local name = Trim(msg:match("^%s*%S+%s*(.*)$"))
+		if name == "" then return C:OpenSettings("players") end
+		local ok, result = C:AddManualBlockedPlayer(name)
+		print(ok and format(L["PlayerAdded"], result) or result)
+	elseif cmd == "pause" then
 		C:TogglePaused()
 		print("|cffff9933ECF|r", L[C.paused and "Paused" or "Resumed"])
 	elseif cmd == "bubble" then

@@ -21,7 +21,10 @@ local function makeMockWidget(events, labels)
   function o:SetHeight(h) self._height = h end
   function o:GetHeight() return self._height end
   function o:GetWidth() return self._width end
-  function o:SetPoint() end
+  function o:SetPoint(...) self._point={...} end
+  function o:GetPoint() return unpack(self._point) end
+  function o:ClearAllPoints() self._point=nil end
+  function o:SetScale(scale) self.scale=scale end
   function o:SetAllPoints() end
   function o:Show() self._shown = true end
   function o:Hide() self._shown = false end
@@ -104,6 +107,14 @@ local function setup(modern, saved, noLibs, failRegistration, withUI, locale, re
  env.GetZoneText = function() return env.zone end
  env.UIErrorsFrame = {AddMessage = function(_, text, color) return text, color end}
  env.filters = filters
+ env.time=function() return env.now end
+ env.menus={}
+ if modern then
+  env.Menu={ModifyMenu=function(tag,callback) env.menus[tag]=callback end}
+  env.UnitIsUnit=function(unit) return unit=='player' end
+  env.UnitIsPlayer=function(unit) return unit~='npc' end
+  env.UnitName=function() return 'Other','Realm' end
+ end
  env.GetUnitName = function() return 'Self' end
  env.GetRealmName = function() return 'Realm' end
  env.UnitLevel = function() return 60 end
@@ -135,7 +146,7 @@ local function setup(modern, saved, noLibs, failRegistration, withUI, locale, re
  env.C_AddOns = {
   GetAddOnMetadata = function(_, field)
    if field == 'Title' then return 'EnhancedChatFilter Forever' end
-   if field == 'Version' then return '1.2.0' end
+   if field == 'Version' then return '1.3.0' end
   end,
  }
  env.C_CVar = {GetCVar = function(key)
@@ -483,8 +494,8 @@ end)
 test('display name and SemVer version formatting', function()
  local c = setup()
  assert(c:GetDisplayName() == 'EnhancedChatFilter Forever')
- assert(c:GetVersion() == '1.2.0')
- assert(c:FormatVersion() == 'v1.2.0')
+ assert(c:GetVersion() == '1.3.0')
+ assert(c:FormatVersion() == 'v1.3.0')
 end)
 test('enUS acts as default fallback locale on English clients', function()
  local env = setmetatable({GetLocale = function() return 'enUS' end}, {__index = _G})
@@ -1011,6 +1022,252 @@ test('live rule tester shows shortened text without logging',function()
   end
  end
  error('missing shortened preview')
+end)
+
+test('1.3 migration and corrupt fields',function()
+ local c=setup(false,{manualBlockedPlayers={a={name='Alice',added='5'},b=false,[1]={name='Bad'},empty={name=' '}},
+  ui={scale=4,point={point='TOP',relativePoint='CENTER',x=0/0,y=0}},enableItemLinkFilter=1,itemLinkThreshold='9'})
+ assert(c.db.ui.scale==1.25 and not c.db.ui.point)
+ assert(c.db.enableItemLinkFilter==true and c.db.itemLinkThreshold==6)
+ assert(c:GetGeneralStats().manualPlayerCount==1 and c.db.manualBlockedPlayers.alice.added==5)
+ local old=setup(false,{enableMergeRepeat=false,blackWordList={OLD={disabled=true}},ui=false,manualBlockedPlayers=7})
+ assert(old.db.ui.scale==1 and old.db.itemLinkThreshold==4 and not old.db.enableMergeRepeat)
+ assert(old.db.blackWordList.OLD.disabled and not next(old.db.manualBlockedPlayers))
+end)
+
+test('player names, self rejection, cross-realm isolation and reload',function()
+ local c=setup()
+ assert(not c:AddManualBlockedPlayer('Self-Realm'))
+ assert(not c:AddManualBlockedPlayer(' ') and not c:AddManualBlockedPlayer({secret=true}))
+ c:HandleSlashCommand('block  First   Last ')
+ assert(c:IsPlayerManuallyBlocked('FIRST LAST','Realm'))
+ assert(not c:AddManualBlockedPlayer('first last'))
+ assert(c:AddManualBlockedPlayer('Bob','Realm') and c:IsPlayerManuallyBlocked('Bob-rEalm'))
+ assert(not c:IsPlayerManuallyBlocked('Bob-Elsewhere'))
+ assert(c:AddManualBlockedPlayer('Bob-Other Realm') and c:IsPlayerManuallyBlocked('bob','OtherRealm'))
+ local copy=setup(false,c.db)
+ local entries,total=copy:GetManualBlockedPlayerEntries('boB')
+ assert(#entries==2 and total==3 and entries[1].name=='Bob')
+ assert(copy:RemoveManualBlockedPlayer('First Last') and not copy:IsPlayerManuallyBlocked('first last'))
+ copy:ClearManualBlockedPlayers()
+ assert(copy:GetGeneralStats().manualPlayerCount==0)
+end)
+
+test('manual blocks override relationships, language and matrix without scoring',function()
+ local c,chat,env,_,_,fire=setup()
+ c:AddManualBlockedPlayer('Other')
+ c.db.exemptions.guild=true
+ c.db.exemptions.group=true
+ c.db.enableLanguage=true
+ for i,g in ipairs({'friend','guild','group','other'}) do
+  assert(chat('CHAT_MSG_PARTY','hello',i,'Player-'..g))
+  assert(chat('CHAT_MSG_PARTY','hello',i,'Player-'..g))
+ end
+ assert(env.filters.CHAT_MSG_SAY({},'CHAT_MSG_SAY','test','Other','unknown','','','',0,0,'',0,5,'Player-other'))
+ assert(c.sessionBlockedCount==5 and c.blockedHistory[1].reasonType=='manualPlayer')
+ assert(not env.filters.CHAT_MSG_SAY({},'CHAT_MSG_SAY','test','Other','Common','','','GM',0,0,'',0,6,'Player-other'))
+ c:SetPaused(true)
+ assert(not chat('CHAT_MSG_CHANNEL','hello',7))
+ fire('PLAYER_LOGOUT')
+ assert(not next(c.db.blockedPlayers.Realm) and not next(c.db.blockedMsgs.Realm))
+end)
+
+test('manual invitations ignore stranger setting and honor pause',function()
+ local c,_,env,_,_,fire=setup()
+ c:AddManualBlockedPlayer('First Last')
+ assert(not c.db.enableInvite)
+ fire('PARTY_INVITE_REQUEST','First Last',false,false,false,true,false,'Player-friend')
+ assert(env.declined)
+ env.declined=false
+ fire('PARTY_INVITE_REQUEST',{secret=true})
+ assert(not env.declined)
+ env.GetNextPendingInviteConfirmation=function() return 'Player-friend' end
+ env.GetInviteConfirmationInfo=function() return 1,'First Last','Player-friend' end
+ env.RespondToInviteConfirmation=function(guid,v) assert(guid=='Player-friend' and v==false); env.declined=true end
+ fire('GROUP_INVITE_CONFIRMATION')
+ assert(env.declined)
+ env.declined=false
+ c:SetPaused(true)
+ fire('GROUP_INVITE_CONFIRMATION')
+ fire('PARTY_INVITE_REQUEST','First Last')
+ assert(not env.declined)
+end)
+
+test('five player menus, toggle, protected values, NPC and self',function()
+ local c,_,env=setup(true)
+ local function button(tag,data)
+  local root={CreateButton=function(self,text,fn) self.action=fn end}
+  env.menus['MENU_UNIT_'..tag](nil,root,data)
+  return root.action
+ end
+ for _,tag in ipairs({'FRIEND','CHAT_ROSTER','PLAYER','PARTY','RAID_PLAYER'}) do
+  assert(not button(tag,{unit='npc'}) and not button(tag,{unit='player'}))
+  assert(not button(tag,{name='Self'}) and not button(tag,{name={secret=true}}))
+  assert(not button(tag,{unit={secret=true}}))
+  button(tag,{unit='target'})()
+  assert(c:IsPlayerManuallyBlocked('Other'))
+  button(tag,{name='Other-Realm'})()
+  assert(not c:IsPlayerManuallyBlocked('Other'))
+ end
+ button('CHAT_ROSTER',{chatTarget='First Last'})()
+ assert(c:IsPlayerManuallyBlocked('First Last'))
+end)
+
+test('item counts before collapse, thresholds, marker priority and preview',function()
+ local c,chat=setup()
+ c.db.enableRepeat=false
+ local item='|cffa335ee|Hitem:123:0|h[Sword]|h|r'
+ assert(not chat('CHAT_MSG_CHANNEL',item:rep(3),1))
+ assert(chat('CHAT_MSG_CHANNEL',item:rep(4),2))
+ assert(c.blockedHistory[1].reasonType=='itemLink' and c.blockedHistory[1].msg==item:rep(4))
+ assert(c:TestMessage(item:rep(5)).reason=='[物品链接过多(5)]')
+ assert(c:TestMessage('{rt1}{rt2}'..item:rep(5)).reasonType=='symbol')
+ assert(not c:TestMessage(('|Hspell:123|h[x]|h'):rep(6)).blocked)
+ c:SetSetting('itemLinkThreshold',1)
+ assert(c.db.itemLinkThreshold==2 and c:TestMessage(item:rep(2)).blocked)
+ c:SetSetting('itemLinkThreshold',7)
+ assert(c.db.itemLinkThreshold==6 and not c:TestMessage(item:rep(5)).blocked)
+ c:SetSetting('enableItemLinkFilter',false)
+ assert(c:TestMessage(item:rep(6)).rewritten==item)
+end)
+
+test('item links by channel, relationship and pause',function()
+ local c,chat=setup()
+ local msg=''
+ for i=1,5 do msg=msg..'|Hitem:'..i..'|h[x]|h' end
+ c.db.enableRepeat=false
+ for i,event in ipairs({'CHANNEL','SAY','YELL','EMOTE','WHISPER'}) do assert(chat('CHAT_MSG_'..event,msg,i)) end
+ for i,event in ipairs({'PARTY','RAID','INSTANCE_CHAT'}) do assert(not chat('CHAT_MSG_'..event,msg,i+10)) end
+ for i,g in ipairs({'friend','guild','group'}) do assert(not chat('CHAT_MSG_CHANNEL',msg,i+20,'Player-'..g)) end
+ c:SetPaused(true)
+ assert(not chat('CHAT_MSG_CHANNEL',msg,40))
+end)
+
+test('scale, drag, persistence and reset',function()
+ local c,_,env=setup()
+ assert(c:ShowUI('general'))
+ local frame,header
+ for _,w in ipairs(env.widgets) do
+  if w._name=='EnhancedChatFilterForeverFrame' then frame=w end
+  if w:GetScript('OnDragStop') then header=w end
+ end
+ c:SetSetting('uiScale',0.1)
+ assert(frame.scale==0.8)
+ c:SetSetting('uiScale',1.13)
+ assert(frame.scale==1.15)
+ frame:SetPoint('TOPLEFT',env.UIParent,'TOPLEFT',32.2,-19.6)
+ header:GetScript('OnDragStop')(header)
+ assert(c.db.ui.point.y==-20)
+ local copy,_,env2=setup(false,c.db)
+ assert(copy:ShowUI('faq'))
+ for _,w in ipairs(env2.widgets) do
+  if w._name=='EnhancedChatFilterForeverFrame' then
+   assert(w.scale==1.15 and w._point[4]==32)
+   copy:ResetWindowLayout()
+   assert(w.scale==1 and w._point[1]=='CENTER' and not copy.db.ui.point)
+   return
+  end
+ end
+ error('missing window')
+end)
+
+test('Chinese packs validate, preserve disabled words and skip duplicates',function()
+ for _,locale in ipairs({'zhCN','zhTW'}) do
+  local c=setup(false,nil,false,false,true,locale)
+  c.db.blackWordList['附魔']={disabled=true,count=9}
+  local added,skipped=c:ImportKeywordPresets({'enchant'})
+  assert(added==7 and skipped==1)
+  added,skipped=c:ImportKeywordPresets()
+  assert(added==10 and skipped==8)
+  assert(c.db.blackWordList['附魔'].disabled and c.db.blackWordList['附魔'].count==9 and not c.db.blackWordList['附魔'].lesser)
+  assert(c.db.blackWordList[locale=='zhCN' and '代.+练' or '代.+練'].regex)
+  added,skipped=c:ImportKeywordPresets()
+  assert(added==0 and skipped==18)
+ end
+end)
+
+test('new tabs, menu commands and localized preset controls',function()
+ for _,locale in ipairs({'enUS','zhCN','zhTW'}) do
+  local c,_,env=setup(false,nil,false,false,true,locale)
+  local function click(label)
+   for _,w in ipairs(env.widgets) do
+    if w.label and w.label:GetText()==label and w:GetScript('OnClick') then
+     w:GetScript('OnClick')(w)
+     return true
+    end
+   end
+  end
+  assert(c:ShowUI('players'))
+  c:HandleSlashCommand('block First Last')
+  c:HandleSlashCommand('block')
+  c:HandleSlashCommand('players')
+  assert(c:ShowUI('keywords'))
+  if locale=='enUS' then
+   assert(not click('Presets') and c:ImportKeywordPresets()==0)
+  else
+   assert(click(locale=='zhCN' and '常用预设' or '常用預設'))
+   assert(click(locale=='zhCN' and '合并导入' or '合併匯入'))
+   assert(c:GetGeneralStats().keywordCount==18)
+  end
+  c:HandleSlashCommand('faq')
+  assert(click('FAQ'))
+ end
+end)
+
+test('player page adds, searches, removes and confirms clearing',function()
+ local c,_,env=setup()
+ assert(c:ShowUI('players'))
+ local input,search,clear,confirm
+ for _,w in ipairs(env.widgets) do
+  if w._kind=='EditBox' and w:GetWidth()==392 then input=w end
+  if w._kind=='EditBox' and w:GetWidth()==310 then search=w end
+  if w.label and w.label:GetText()=='清空' and w:GetWidth()==86 then clear=w end
+  if w.label and w.label:GetText()=='确定' and w:GetWidth()==92 then confirm=w end
+ end
+ local function click(w) w:GetScript('OnClick')(w) end
+ for _,name in ipairs({'Alice','First Last'}) do
+  input:SetText(name)
+  input:GetScript('OnEnterPressed')(input)
+ end
+ assert(c:GetGeneralStats().manualPlayerCount==2)
+ search:SetText('last')
+ search._onChanged()
+ for _,w in ipairs(env.widgets) do
+  if w.label and w.label:GetText()=='×' and w.parent.nameText and w.parent:IsShown() then
+   assert(w.parent._item.name=='First Last')
+   click(w)
+   break
+  end
+ end
+ assert(not c:IsPlayerManuallyBlocked('First Last') and c:IsPlayerManuallyBlocked('Alice'))
+ click(clear)
+ assert(c:IsPlayerManuallyBlocked('Alice'))
+ click(confirm)
+ assert(not next(c.db.manualBlockedPlayers))
+end)
+
+test('stepper buttons honor item filter switch and scale reset',function()
+ local c,_,env=setup()
+ assert(c:ShowUI('general'))
+ local link,scale,reset
+ for _,w in ipairs(env.widgets) do
+  if w.label and w.label:GetText()=='+' and w:GetWidth()==24 then
+   if w.parent:GetHeight()==30 then link=w end
+   if w.parent:GetHeight()==34 then scale=w end
+  end
+  if w.label and w.label:GetText()=='重置窗口' then reset=w end
+ end
+ local function click(w) w:GetScript('OnClick')(w) end
+ c:SetSetting('enableItemLinkFilter',false)
+ click(link)
+ assert(c.db.itemLinkThreshold==4)
+ c:SetSetting('enableItemLinkFilter',true)
+ click(link)
+ assert(c.db.itemLinkThreshold==5)
+ click(scale)
+ assert(c.db.ui.scale==1.05)
+ click(reset)
+ assert(c.db.ui.scale==1)
 end)
 
 print(string.format('%d/%d passed',total-failures,total))

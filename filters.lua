@@ -228,6 +228,18 @@ local function MatchesWord(v, k, filterString, msgLine)
 	return ok and match
 end
 
+local function CountItemLinks(msg)
+	if type(msg) ~= "string" or not msg:find("|Hitem:", 1, true) then return 0 end
+	local _, count = msg:gsub("|Hitem:", "")
+	return count
+end
+
+local function ItemLinkReason(msg)
+	if not C.db.enableItemLinkFilter then return end
+	local count = CountItemLinks(msg)
+	if count >= C.db.itemLinkThreshold then return format(L["ReasonTooManyItemLinks"], count) end
+end
+
 local function ECFfilter(event,msg,player,flags,isExempt,isTrusted)
 	local Event, group = chatEvents[event], EVENT_CHANNEL_GROUP[event]
 	-- don't filter player/system/GM/DEV
@@ -239,6 +251,10 @@ local function ECFfilter(event,msg,player,flags,isExempt,isTrusted)
 	local db = C.db
 	if db.enableSymbolFilter and Event <= 3 and not isTrusted and tooManyMarkers then
 		return msgLine, L["ReasonTooManySymbols"], "symbol"
+	end
+	if Event <= 3 and not isTrusted then
+		local reason = ItemLinkReason(msg)
+		if reason then return msgLine, reason, "itemLink" end
 	end
 	if db.enableAggressive and Event <= 3 and not isTrusted then
 		if blockedPlayers[player] >= 3 then
@@ -463,13 +479,15 @@ end
 
 -- Read-only evaluation for the UI rule tester (no side effects on stats/history/repeat cache)
 function B:EvaluateMessagePreview(msg)
-	if type(msg) ~= "string" or msg == "" then return false end
+	if not B:IsReadable(msg) or type(msg) ~= "string" or msg == "" then return false end
 	local filterString, msgLine, tooManyMarkers = NormalizeMessage(msg)
 	local db = C.db
 
 	if db.enableSymbolFilter and tooManyMarkers then
 		return true, L["ReasonTooManySymbols"], "symbol"
 	end
+	local reason = ItemLinkReason(msg)
+	if reason then return true, reason, "itemLink" end
 	if db.enableAggressive and (msg:find("|Hjournal") or msg:find("|HclubTicket")) then
 		return true, L["ReasonJournalClubLink"], "aggressive"
 	end
@@ -543,7 +561,14 @@ local function PreECFfilter(self, event, msg, ...)
 	if not lineID or lineID ~= prevLineID or event ~= prevEvent then
 		prevLineID, prevEvent, filterResult, filterRewrittenMsg = lineID, event, nil, nil
 
+		-- Match the original realm-qualified name before shortening it for the log.
+		local manual = player ~= "" and flags ~= "GM" and flags ~= "DEV" and C:IsPlayerManuallyBlocked(player)
 		player = Ambiguate(player, "none")
+		if manual and player ~= playerName then
+			filterResult = true
+			RecordBlockedHistory(player, guid, msg, event, L["ReasonManualBlockedPlayer"], "manualPlayer")
+			return true
+		end
 		if not availableLanguages[language] and C.db.enableLanguage then
 			filterResult = true
 			RecordBlockedHistory(player, guid, msg, event, L["ReasonLanguage"], "language")
@@ -707,20 +732,78 @@ local function DeclinePartyInvite()
 	StaticPopup_Hide("PARTY_INVITE")
 end
 
--- Invite blocker
-B:AddEventScript("PARTY_INVITE_REQUEST", function(self, _, _, _, _, _, _, _, guid)
-	if C:IsPaused() or not C.db or not B:IsReadable(guid) or not guid or guid == "" then return end
-	if C.db.enableInvite and not (C_BattleNet_GetGameAccountInfoByGUID(guid) or C_FriendList_IsFriend(guid) or IsGuildMember(guid)) then
+local function IsStranger(guid)
+	return not (C_BattleNet_GetGameAccountInfoByGUID(guid) or C_FriendList_IsFriend(guid) or IsGuildMember(guid))
+end
+
+B:AddEventScript("PARTY_INVITE_REQUEST", function(self, _, inviterName, _, _, _, _, _, guid)
+	if C:IsPaused() or not C.db then return end
+	if C:IsPlayerManuallyBlocked(inviterName) then return DeclinePartyInvite() end
+	if C.db.enableInvite and B:IsReadable(guid) and guid and guid ~= "" and IsStranger(guid) then
 		DeclinePartyInvite()
 	end
 end)
 
 B:AddEventScript("GROUP_INVITE_CONFIRMATION", function()
-	if C:IsPaused() or not C.db or not C.db.enableInvite then return end
+	if C:IsPaused() or not C.db or not GetNextPendingInviteConfirmation or not RespondToInviteConfirmation then return end
+	if not C.db.enableInvite and not next(C.db.manualBlockedPlayers) then return end
 	local guid = GetNextPendingInviteConfirmation()
-	if B:IsReadable(guid) and guid and guid ~= "" and not (C_BattleNet_GetGameAccountInfoByGUID(guid) or C_FriendList_IsFriend(guid) or IsGuildMember(guid)) then
+	if not B:IsReadable(guid) or not guid or guid == "" then return end
+	local manual = false
+	if GetInviteConfirmationInfo then
+		local ok, _, name = pcall(GetInviteConfirmationInfo, guid)
+		manual = ok and C:IsPlayerManuallyBlocked(name)
+	end
+	if manual or (C.db.enableInvite and IsStranger(guid)) then
 		RespondToInviteConfirmation(guid, false)
 		StaticPopup_Hide("GROUP_INVITE_CONFIRMATION")
+	end
+end)
+
+local function ExtractMenuTarget(data)
+	if not B:IsReadable(data) or type(data) ~= "table" then return end
+	local unit = data.unit
+	if not B:IsReadable(unit) then return end
+	local name, server
+	if unit and unit ~= "" then
+		if UnitIsPlayer then
+			local player = UnitIsPlayer(unit)
+			if not B:IsReadable(player) or not player then return end
+		end
+		if UnitIsUnit then
+			local own = UnitIsUnit(unit, "player")
+			if not B:IsReadable(own) or own then return end
+		end
+		if UnitName then name, server = UnitName(unit) end
+	end
+	if not B:IsReadable(name, server) then return end
+	if not name or name == "" then
+		if not B:IsReadable(data.name, data.chatTarget, data.server) then return end
+		name, server = data.name, data.server
+		if not name or name == "" then name = data.chatTarget end
+	end
+	local key, display = C:NormalizePlayerName(name, server)
+	if key and not C:IsOwnPlayer(key) then return display end
+end
+
+local function AddPlayerMenu(_, root, data)
+	if not root or not root.CreateButton then return end
+	local ok, name = pcall(ExtractMenuTarget, data)
+	if not ok or not name then return end
+	local blocked = C:IsPlayerManuallyBlocked(name)
+	if root.CreateDivider then root:CreateDivider() end
+	root:CreateButton(L[blocked and "MenuUnblockPlayer" or "MenuBlockPlayer"], function()
+		local state, result = C:ToggleManualBlockedPlayer(name)
+		if state == nil then print(result)
+		else print(format(L[state and "PlayerAdded" or "PlayerRemoved"], result)) end
+	end)
+end
+
+B:AddInitScript(function()
+	if not Menu or not Menu.ModifyMenu then return end
+	for _, tag in ipairs({"MENU_UNIT_FRIEND", "MENU_UNIT_CHAT_ROSTER", "MENU_UNIT_PLAYER",
+		"MENU_UNIT_PARTY", "MENU_UNIT_RAID_PLAYER"}) do
+		pcall(Menu.ModifyMenu, tag, AddPlayerMenu)
 	end
 end)
 
