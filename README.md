@@ -1,6 +1,6 @@
 # EnhancedChatFilter Forever
 
-Version: `1.3.1` (SemVer) · Author: `Rutenioum` · License: `All Rights Reserved` · Game: World of Warcraft Forever (`Interface 16001`) · Locales: `enUS` / `zhCN` / `zhTW`
+Version: `1.4.0` (SemVer) · Author: `Rutenioum` · License: `All Rights Reserved` · Game: World of Warcraft Forever (`Interface 16001`) · Locales: `enUS` / `zhCN` / `zhTW`
 
 Modern standalone chat, keyword, anti-spam, and loot filter for World of Warcraft Forever, with zero AceGUI/AceConfig dependency.
 
@@ -24,7 +24,10 @@ Modern standalone chat, keyword, anti-spam, and loot filter for World of Warcraf
 
 ---
 
-## v1.3.1 使用说明 / Quick guide
+## v1.4.0 使用说明 / Quick guide
+
+- **自动学习**。输入 `/ecf learn` 查看评分和剩余拦截时间。默认静默开启第 4 档「刷屏者」，达到 2 分拦截。档位越低越严格，五档阈值依次为 0.02、0.30、1、2、3.30。仅分析公共频道、说、喊、表情和私聊中的陌生人，好友、公会和队友豁免。学习数据按玩家保存频道、消息哈希、时间及行为统计，最多观察 500 人、同时学习 300 人、每人 20 种消息、保留 500 个评分。加入学习白名单会清除该玩家的学习记录，其他过滤规则仍生效。清空学习数据保留白名单。
+- **Auto-learning** runs silently at level 4 (Spammer) by default. Open `/ecf learn` to review scores and remaining block times. Lower levels are stricter. Levels 1–5 block at 0.02, 0.30, 1, 2 and 3.30 points. Learning covers strangers in public channels, say, yell, emotes and whispers. Friends, guildmates and group members are exempt. Samples store channel, message hash, timing and activity statistics per player. Whitelisting removes that player's learning history. Other filters still apply. Resetting data keeps the whitelist.
 
 - **短时多行连发过滤** 默认开启。在「常规过滤 → 防刷屏设置」中可单独关闭。按玩家统计最近 1 秒内进入此规则的消息，内容不同也计数，从第 3 条起拦截，日志归入「重复」。公共频道、说话、喊话、表情和密语共用计数，受频道矩阵「重复」列控制。好友、公会成员、队友及小队、团队、副本频道豁免。原有「重复消息过滤」独立生效，公共频道 0.6 秒内的第 2 条发言仍可能被该规则拦截。
 - **姓名与菜单**。无限服单位接口分别返回名和姓时，按空格拼接。补充目标、焦点和敌对玩家右键菜单入口。若旧名单中已有误写成「名-姓」的条目，请移除后重新添加。
@@ -49,6 +52,7 @@ Right-click a player or use `/ecf block First Last` to block their chat and grou
 
 | 入口 | 用途 |
 | --- | --- |
+| `/ecf learn` | 自动学习、评分与学习白名单 / Auto-learning, scores and whitelist |
 | `/ecf players` 或 `/ecf block` | 管理手动屏蔽名单。 |
 | `/ecf block 玩家名` | 屏蔽玩家，支持含空格的名字及跨服名称。 |
 | `/ecf faq` | 打开常见问题。 |
@@ -136,6 +140,8 @@ Use `/ecf pause` to suspend filtering for this session, `/ecf sys` to manage sys
 ---
 
 ## Credits / 致谢
+
+行为学习的设计思路受 Acamar 启发，模块独立实现。The independently implemented learning module was inspired by Acamar.
 
 This version is modified from [Rubgrsch's EnhancedChatFilterMODFix](https://github.com/Rubgrsch/EnhancedChatFilterMODFix) and adapted for WoW Forever. Thanks to Rubgrsch for maintaining it, and to the original author eucalyptisch and early Chinese modifier szpunk for their contributions.
 

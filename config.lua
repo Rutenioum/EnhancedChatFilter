@@ -18,6 +18,9 @@ local CURRENCY = _G.CURRENCY or "CURRENCY"
 -- Default Options
 local defaults = {
 	manualBlockedPlayers = {},
+	enableAutoLearn = true, autoLearnLevel = 4,
+	autoLearnWhitelist = {},
+	autoLearnDB = {pre = {}, plist = {}, scores = {}},
 	enableItemLinkFilter = true, itemLinkThreshold = 4,
 	ui = {scale = 1},
 	enableSymbolFilter = true,
@@ -83,6 +86,8 @@ local function StringHash(text)
 	end
 	return counter%4294967291 -- 2^32 - 5: Prime (and different from the prime in the loop)
 end
+
+function B:StringHash(text) return StringHash(text) end
 
 --------------- Item Info Cache ---------------
 -- GetItemInfo() returns nil if it's not available locally and requires a query to the server.
@@ -259,9 +264,9 @@ function C:ClearManualBlockedPlayers()
 	PlayersChanged()
 end
 
-function C:GetManualBlockedPlayerEntries(search)
+local function PlayerEntries(list, search)
 	local entries, total, query = {}, 0, Trim(search):lower()
-	for key, entry in pairs(self.db.manualBlockedPlayers) do
+	for key, entry in pairs(list) do
 		total = total + 1
 		if key:find(query, 1, true) then
 			entries[#entries+1] = {key=key, name=entry.name, added=entry.added}
@@ -272,6 +277,82 @@ function C:GetManualBlockedPlayerEntries(search)
 		return a.added > b.added
 	end)
 	return entries, total
+end
+
+function C:GetManualBlockedPlayerEntries(search)
+	return PlayerEntries(self.db.manualBlockedPlayers, search)
+end
+
+local function CleanPlayers(list)
+	local players = {}
+	for key, entry in pairs(list) do
+		if Trim(key) ~= "" and type(entry) == "table" then
+			local normalized, display = C:NormalizePlayerName(entry.name)
+			if normalized then
+				local added = tonumber(entry.added)
+				players[normalized] = {name=display, added=Finite(added) and added or 0}
+			end
+		end
+	end
+	return players
+end
+
+local thresholds = {0.02, 0.30, 1, 2, 3.30}
+local function LearnLevel(n)
+	n = tonumber(n)
+	return Finite(n) and max(1, min(5, floor(n))) or 4
+end
+
+function C:GetAutoLearnThreshold()
+	return thresholds[self.db.autoLearnLevel]
+end
+
+function C:IsPlayerAutoLearnWhitelisted(name)
+	local list = self.db.autoLearnWhitelist
+	if not next(list) then return false end
+	local key = self:NormalizePlayerName(name)
+	return key ~= nil and list[key] ~= nil
+end
+
+function C:NotifyAutoLearn(countsOnly)
+	if self.OnAutoLearnUpdated then pcall(self.OnAutoLearnUpdated, self, countsOnly) end
+end
+
+function C:AddAutoLearnWhitelist(name)
+	local key, display = self:NormalizePlayerName(name)
+	if not key then return false, L["PlayerInvalid"] end
+	if self:IsOwnPlayer(key) then return false, L["PlayerSelf"] end
+	if self.db.autoLearnWhitelist[key] then return false, L["LearnDuplicate"] end
+	self.db.autoLearnWhitelist[key] = {name=display, added=time()}
+	B.Learner:ForgetName(key)
+	self:NotifyAutoLearn()
+	return true, display
+end
+
+function C:RemoveAutoLearnWhitelist(name)
+	local key = self:NormalizePlayerName(name)
+	if not key or not self.db.autoLearnWhitelist[key] then return false end
+	self.db.autoLearnWhitelist[key] = nil
+	self:NotifyAutoLearn()
+	return true
+end
+
+function C:ClearAutoLearnWhitelist()
+	self.db.autoLearnWhitelist = {}
+	self:NotifyAutoLearn()
+end
+
+function C:GetAutoLearnWhitelistEntries(search)
+	return PlayerEntries(self.db.autoLearnWhitelist, search)
+end
+
+function C:ClearAutoLearnData()
+	B.Learner:Reset()
+	self:NotifyAutoLearn()
+end
+
+function C:GetAutoLearnStats()
+	return B.Learner:Stats()
 end
 
 -- Initialize and convert old config to new one
@@ -288,7 +369,7 @@ B:AddInitScript(function()
 		if C.db[k] == nil then C.db[k] = CopyDefaults(v) end
 	end
 	local db = C.db
-	for _, key in ipairs({"enableItemLinkFilter", "enableSymbolFilter", "enableSystemFilter", "enableUIErrorsFilter", "enableCrossRepeat", "enableMergeRepeat", "enableBurstFilter", "blackWordFilterGroup", "repeatFilterGroup"}) do
+	for _, key in ipairs({"enableAutoLearn", "enableItemLinkFilter", "enableSymbolFilter", "enableSystemFilter", "enableUIErrorsFilter", "enableCrossRepeat", "enableMergeRepeat", "enableBurstFilter", "blackWordFilterGroup", "repeatFilterGroup"}) do
 		if type(db[key]) ~= "boolean" then db[key] = defaults[key] end
 	end
 	local function repair(target, template)
@@ -298,21 +379,14 @@ B:AddInitScript(function()
 		end
 	end
 	repair(db, {channelMatrix = defaults.channelMatrix, exemptions = defaults.exemptions,
-		systemWordList = {}, manualBlockedPlayers = {}, ui = {}})
+		systemWordList = {}, manualBlockedPlayers = {}, ui = {},
+		autoLearnWhitelist = {}, autoLearnDB = defaults.autoLearnDB})
 	db.itemLinkThreshold = LinkThreshold(db.itemLinkThreshold)
 	db.ui.scale = WindowScale(db.ui.scale)
 	if not ValidPosition(db.ui.point) then db.ui.point = nil end
-	local players = {}
-	for key, entry in pairs(db.manualBlockedPlayers) do
-		if Trim(key) ~= "" and type(entry) == "table" then
-			local normalized, display = C:NormalizePlayerName(entry.name)
-			if normalized then
-				local added = tonumber(entry.added)
-				players[normalized] = {name=display, added=Finite(added) and added or 0}
-			end
-		end
-	end
-	db.manualBlockedPlayers = players
+	db.manualBlockedPlayers = CleanPlayers(db.manualBlockedPlayers)
+	db.autoLearnWhitelist = CleanPlayers(db.autoLearnWhitelist)
+	db.autoLearnLevel = LearnLevel(db.autoLearnLevel)
 	if migrate then
 		for _, group in ipairs({"party", "raid", "instance"}) do
 			local row = db.channelMatrix[group]
@@ -408,6 +482,8 @@ function C:SetSetting(key, value)
 			for _, v in pairs(C.db.blackWordList) do v.count = nil end
 		end
 		RefreshKeywordCleanupFlag()
+	elseif key == "autoLearnLevel" then
+		self.db.autoLearnLevel = LearnLevel(value)
 	elseif key == "itemLinkThreshold" then
 		C.db.itemLinkThreshold = LinkThreshold(value)
 	elseif key == "uiScale" then
@@ -848,7 +924,7 @@ function C:InferReasonCategory(entry)
 	if rt == "keyword" or rt == "lesser" then return "keyword" end
 	if rt == "repeat" or rt == "crossRepeat" or rt == "burst" then return "repeat" end
 	if rt == "aggressive" then return "aggressive" end
-	if rt then return "other" end
+	if rt then return "other" end -- includes autoLearn, manualPlayer and structural rules
 	local reason = entry and entry.reason or ""
 	if LegacyKeyword(reason) or reason:find("^%[次级:") or reason:find("^%[次級:") or reason:find("^%[Lesser:") then
 		return "keyword"
@@ -1001,7 +1077,7 @@ end
 
 function C:HandleSlashCommand(msg)
 	local cmd = type(msg) == "string" and (msg:match("^%s*(%S*)") or ""):lower() or ""
-	if cmd == "players" or cmd == "faq" then
+	if cmd == "players" or cmd == "faq" or cmd == "learn" then
 		C:OpenSettings(cmd)
 	elseif cmd == "block" then
 		local name = Trim(msg:match("^%s*%S+%s*(.*)$"))

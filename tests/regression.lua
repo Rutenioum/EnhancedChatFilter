@@ -156,7 +156,7 @@ local function setup(modern, saved, noLibs, failRegistration, withUI, locale, re
  env.C_AddOns = {
   GetAddOnMetadata = function(_, field)
    if field == 'Title' then return 'EnhancedChatFilter Forever' end
-   if field == 'Version' then return '1.3.1' end
+   if field == 'Version' then return '1.4.0' end
   end,
  }
  env.C_CVar = {GetCVar = function(key)
@@ -210,7 +210,7 @@ local function setup(modern, saved, noLibs, failRegistration, withUI, locale, re
  }
  env.ecfDB = saved
  local ns = {}
- local files = {'init.lua','Locales/enUS.lua','Locales/zhCN.lua','Locales/zhTW.lua','config.lua'}
+ local files = {'init.lua','Locales/enUS.lua','Locales/zhCN.lua','Locales/zhTW.lua','config.lua','learner.lua'}
  if withUI ~= false then files[#files+1] = 'ui.lua' end
  files[#files+1] = 'minimap.lua'
  files[#files+1] = 'filters.lua'
@@ -504,8 +504,8 @@ end)
 test('display name and SemVer version formatting', function()
  local c = setup()
  assert(c:GetDisplayName() == 'EnhancedChatFilter Forever')
- assert(c:GetVersion() == '1.3.1')
- assert(c:FormatVersion() == 'v1.3.1')
+ assert(c:GetVersion() == '1.4.0')
+ assert(c:FormatVersion() == 'v1.4.0')
 end)
 test('enUS acts as default fallback locale on English clients', function()
  local env = setmetatable({GetLocale = function() return 'enUS' end}, {__index = _G})
@@ -1472,6 +1472,205 @@ test('successful message and manual resume reset consecutive error streaks',func
    c:SetPaused(true)
    c:SetPaused(false)
   end
+ end
+end)
+
+local function train(b,env,guid,name)
+ local l=b.Learner
+ for i=1,10 do l:Observe(guid,name,'SAY','ad','AD',100) end
+ for i=1,25 do
+  env.now=100+i*120
+  l:Observe(guid,name,'SAY','ad','AD',env.now)
+ end
+ l:Analyze(env.now)
+end
+
+test('learning defaults, silent periodic promotion and live thresholds',function()
+ local c,_,env,_,out,_,b=setup()
+ local n=#out
+ assert(c.db.enableAutoLearn and c.db.autoLearnLevel==4)
+ train(b,env,'g','Other')
+ local e=c.db.autoLearnDB.scores.g
+ assert(e.bot==2 and e.score==2.02 and e.holdUntil==env.now+86400)
+ for i,v in ipairs({0.02,0.3,1,2,3.3}) do
+  c:SetSetting('autoLearnLevel',i)
+  assert(c:GetAutoLearnThreshold()==v and b.Learner:ShouldBlock('g','Other')==(i<5))
+ end
+ assert(#out==n)
+end)
+
+test('learning admission, daily reset, inactivity and five day exit',function()
+ local c,_,_,_,_,_,b=setup()
+ local l=b.Learner
+ for i=1,30 do assert(not l:PreLearn('g','Test',i*600)) end
+ assert(l:PreLearn('g','Test',18600))
+ for i=1,10 do assert(not l:PreLearn('d','Day',86399)) end
+ assert(not l:PreLearn('d','Day',86400) and c.db.autoLearnDB.pre.d.dc==1)
+ l:Compact(432000)
+ assert(not next(c.db.autoLearnDB.pre))
+end)
+
+test('learning expires inactive scores only after hold',function()
+ local c,_,env,_,_,_,b=setup()
+ train(b,env,'g','Other')
+ local expiry=c.db.autoLearnDB.scores.g.holdUntil
+ b.Learner:Analyze(expiry-1)
+ assert(b.Learner:ShouldBlock('g','Other',expiry-1))
+ assert(not b.Learner:ShouldBlock('g','Other',expiry))
+ assert(c:GetAutoLearnStats().identified==0)
+end)
+
+test('learning icon, rate multiplier and stale buckets',function()
+ local _,_,_,_,_,_,b=setup()
+ local n={hour={[0]={stamp=0,cnt=20,pcnt=0}},week={},all={cnt=0,pcnt=0},lastTime=100,hasIcon=true}
+ local p={msgs={a=n}}
+ assert(b.Learner:Score(p,100)==0.07)
+ n.hour[0].cnt,n.hour[0].pcnt=90,81
+ local score,bot=b.Learner:Score(p,100)
+ assert(bot==4 and score==4.2)
+ n.week[0]={stamp=0,cnt=10,pcnt=9}
+ score,bot=b.Learner:Score(p,3600)
+ assert(score==0 and bot==2)
+ score,bot=b.Learner:Score(p,604800)
+ assert(score==0 and bot==0)
+end)
+
+test('learning channel scope, trusted exemptions and pause',function()
+ local c,chat,env=setup()
+ env.missingPlayer=true
+ for i,event in ipairs({'SAY','YELL','EMOTE','TEXT_EMOTE','WHISPER','CHANNEL','PARTY','RAID','INSTANCE_CHAT'}) do
+  chat('CHAT_MSG_'..event,'text'..i,i,'Player-'..i)
+  assert((c.db.autoLearnDB.pre['Player-'..i]~=nil)==(i<=6),event)
+ end
+ for i,g in ipairs({'friend','guild','group'}) do chat('CHAT_MSG_SAY','text',20+i,'Player-'..g) end
+ c:SetPaused(true)
+ chat('CHAT_MSG_SAY','text',30,'Player-paused')
+ c:SetPaused(false)
+ c:SetSetting('enableAutoLearn',false)
+ chat('CHAT_MSG_SAY','text',31,'Player-off')
+ assert(c:GetAutoLearnStats().observing==6)
+end)
+
+test('learning log and session count are isolated from aggressive scoring',function()
+ local c,chat,env,_,_,fire,b=setup()
+ train(b,env,'Player-other','Other')
+ env.missingPlayer=true
+ assert(chat('CHAT_MSG_SAY','hello',75))
+ local e=c.blockedHistory[1]
+ assert(e.reasonType=='autoLearn' and e.reason:find('2.0',1,true) and c:InferReasonCategory(e)=='other')
+ assert(c.sessionBlockedCount==1)
+ fire('PLAYER_LOGOUT')
+ for _,t in pairs(c.db.blockedPlayers) do assert(not t.Other) end
+ for _,t in pairs(c.db.blockedMsgs) do assert(not next(t)) end
+end)
+
+test('learning whitelist removes scores, survives reset and is independent of keywords',function()
+ local c,chat,env,_,_,_,b=setup()
+ train(b,env,'Player-other','First Last')
+ assert(c:AddAutoLearnWhitelist('First Last'))
+ assert(c:GetAutoLearnStats().identified==0 and not chat('CHAT_MSG_SAY','hello',21,'Player-other','First Last'))
+ c:ClearAutoLearnData()
+ assert(c:IsPlayerAutoLearnWhitelisted('First Last'))
+ c.db.blackWordList.SPAM={}
+ assert(chat('CHAT_MSG_SAY','spam',22,'Player-other','First Last'))
+ assert(not next(c.db.autoLearnDB.pre))
+ assert(c:RemoveAutoLearnWhitelist('First Last'))
+end)
+
+test('learning caps pre, players, hashes and saved scores',function()
+ local scores={}
+ for i=1,501 do scores['g'..i]={name='Other',updated=i,score=i==501 and 1 or 3,holdUntil=5000} end
+ local c,_,_,_,_,_,b=setup(false,{autoLearnDB={scores=scores}})
+ local l=b.Learner
+ assert(l:Stats().identified==500 and not c.db.autoLearnDB.scores.g501)
+ for i=1,501 do l:Observe('g'..i,'Other','SAY','a','A',i) end
+ assert(l:Stats().observing==500)
+ for i=1,301 do
+  for j=1,11 do l:Observe('p'..i,'Other','SAY','a','A',600+i) end
+ end
+ assert(l:Stats().learning==300 and not c.db.autoLearnDB.plist.p1)
+ for i=1,31 do l:Observe('p301','Other','SAY','secret'..i,'secret'..i,910+i) end
+ local n=0
+ for k in pairs(c.db.autoLearnDB.plist.p301.msgs) do n=n+1; assert(k:match('^SAY:%d+$')) end
+ assert(n==20 and l:Score(c.db.autoLearnDB.plist.p301,950)==0)
+end)
+
+test('learning reload and corrupt data repair',function()
+ local c,_,env,_,_,_,b=setup()
+ train(b,env,'g','Other')
+ c.db.autoLearnDB.pre.bad=false
+ c.db.autoLearnDB.scores.bad={name='Bad',updated=100,score='bad'}
+ c.db.autoLearnDB.plist.g.msgs.bad={}
+ local d=setup(false,c.db)
+ assert(d:GetAutoLearnStats().active==1 and d:GetAutoLearnStats().learning==1)
+ assert(not d.db.autoLearnDB.pre.bad and not d.db.autoLearnDB.plist.g.msgs.bad)
+end)
+
+test('learning deferred analysis and synchronous fallback',function()
+ local c,_,env,timers,_,_,b=setup()
+ env.now=500
+ for i=1,30 do b.Learner:Observe('g','Other','SAY','a','A',env.now) end
+ assert(#timers==1 and not c.db.autoLearnDB.scores.g)
+ timers[1]()
+ assert(c.db.autoLearnDB.scores.g)
+ for i=1,30 do b.Learner:Observe('h','Second','SAY','a','A',env.now) end
+ env.C_Timer=nil
+ env.now=900
+ b.Learner:Observe('g','Other','SAY','a','A',env.now)
+ assert(c.db.autoLearnDB.scores.h.updated==900 and c.db.autoLearnDB.scores.g.updated==500)
+end)
+
+test('learning sees blocked keyword traffic, respects item priority and skips manual blocks',function()
+ local c,chat,env,_,_,_,b=setup()
+ c.db.blackWordList.SPAM={}
+ for i=1,35 do
+  env.now=100+(i-1)*100
+  assert(chat('CHAT_MSG_CHANNEL','spam',i))
+ end
+ b.Learner:Analyze(env.now)
+ assert(c:GetAutoLearnStats().active==1)
+ env.now=env.now+2
+ assert(chat('CHAT_MSG_CHANNEL',('|Hitem:123|h[item]|h'):rep(4),36))
+ assert(c.blockedHistory[1].reasonType=='itemLink')
+ env.now=env.now+2
+ assert(chat('CHAT_MSG_CHANNEL','other text',37))
+ assert(c.blockedHistory[1].reasonType=='autoLearn')
+ assert(c:AddManualBlockedPlayer('Manual'))
+ assert(chat('CHAT_MSG_SAY','spam',38,'Player-manual','Manual'))
+ assert(not c.db.autoLearnDB.pre['Player-manual'])
+end)
+
+test('learning separates channel hashes, detects static features and replaces old slots',function()
+ local c,_,_,_,_,_,b=setup()
+ local l=b.Learner
+ for i=1,11 do l:Observe('g','Other',1,'{rt8}|Hitem:123|h[x]|h','X',100) end
+ l:Observe('g','Other',2,'!!!!!!','X',100)
+ local msgs=c.db.autoLearnDB.plist.g.msgs
+ local a=msgs['1:'..b:StringHash('X')]
+ assert(a.hasIcon and a.hasLink and msgs['2:'..b:StringHash('X')].spamLike)
+ l:RecordSample('g','Other',1,'x','X',3700)
+ assert(a.hour[0].cnt==1 and a.hour[0].stamp==30)
+ l:RecordSample('g','Other',1,'x','X',604900)
+ assert(a.week[0].cnt==1 and a.week[0].stamp==7)
+end)
+
+test('learning UI renders identified and whitelisted players in all locales',function()
+ for _,locale in ipairs({'enUS','zhCN','zhTW'}) do
+  local c,_,env,_,_,_,b=setup(false,nil,false,false,true,locale)
+  train(b,env,'g','First Last')
+  c:HandleSlashCommand('learn')
+  local function click(text)
+   for _,btn in ipairs(env.widgets) do
+    if btn.label and btn.label:GetText()==text and btn:GetScript('OnClick') then
+     btn:GetScript('OnClick')(btn)
+     return
+    end
+   end
+   error('missing '..text)
+  end
+  click(locale=='enUS' and 'Whitelist' or locale=='zhCN' and '白名单' or '白名單')
+  assert(c:IsPlayerAutoLearnWhitelisted('First Last'))
+  assert(c:GetAutoLearnStats().whitelisted==1)
  end
 end)
 

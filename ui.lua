@@ -699,6 +699,7 @@ local function RefreshHeaderAndSidebar()
 		ui.headerBadge:SetText(format(L["SessionBlockedBadge"], FormatBlockedCount(stats.blockedCount)))
 	end
 	if ui.navBadges then
+		if ui.navBadges.learn then ui.navBadges.learn:SetText(tostring(C:GetAutoLearnStats().active)) end
 		if ui.navBadges.players then ui.navBadges.players:SetText(tostring(stats.manualPlayerCount)) end
 		if ui.navBadges.keywords then ui.navBadges.keywords:SetText(tostring(stats.keywordCount)) end
 		if ui.navBadges.log then ui.navBadges.log:SetText(tostring(stats.historyCount)) end
@@ -1362,6 +1363,155 @@ function C:OnManualBlockedPlayersChanged()
 	if not ui.frame or not ui.frame:IsShown() then return end
 	if ui.activeTab == "players" then ui.pages.players:Refresh(true)
 	else RefreshHeaderAndSidebar() end
+end
+
+local function HoldLabel(seconds)
+	if seconds >= 86400 then return format(L["LearnDays"], math.ceil(seconds/86400)) end
+	if seconds >= 3600 then return format(L["LearnHours"], math.ceil(seconds/3600)) end
+	return format(L["LearnMinutes"], max(1, math.ceil(seconds/60)))
+end
+
+local function BuildLearnPage(parent)
+	local page = _G.CreateFrame("Frame", nil, parent)
+	page:SetAllPoints()
+	local panel = _G.CreateFrame("Frame", nil, page)
+	panel:SetSize(562, 128)
+	panel:SetPoint("TOPLEFT", 0, 0)
+	SetFlatBackdrop(panel, COLORS.cardBg, COLORS.borderDim)
+	local toggle = CreateOptionRow(panel, L["LearnEnable"], L["LearnHint"], L["LearnTooltip"], {}, function(value)
+		C:SetSetting("enableAutoLearn", value)
+	end)
+	toggle:SetPoint("TOPLEFT", 4, -4)
+	toggle:SetPoint("TOPRIGHT", -4, -4)
+	local levels = {}
+	for i = 1, 5 do
+		local pill = CreatePill(panel, i.." "..L["LearnLevel"..i], 102, 26, function()
+			C:SetSetting("autoLearnLevel", i)
+		end)
+		pill:SetPoint("TOPLEFT", 14+(i-1)*108, -50)
+		levels[i] = pill
+	end
+	local summary = CreateLabel(panel, "", "GameFontHighlightSmall", COLORS.muted)
+	summary:SetPoint("BOTTOMLEFT", 14, 18)
+	summary:SetWidth(385)
+	local reset = CreateButton(panel, L["LearnReset"], 136, 26, "danger", function()
+		ui.confirmModal:ShowConfirm(L["LearnReset"], L["LearnResetConfirm"], function() C:ClearAutoLearnData() end)
+	end)
+	reset:SetPoint("BOTTOMRIGHT", -14, 10)
+
+	local white = false
+	local toolbar = _G.CreateFrame("Frame", nil, page)
+	toolbar:SetPoint("TOPLEFT", 0, -136)
+	toolbar:SetSize(562, 30)
+	local identified = CreatePill(toolbar, "", 112, 26, function() white = false; page:Refresh() end)
+	identified:SetPoint("LEFT", 0, 0)
+	local allowed = CreatePill(toolbar, "", 112, 26, function() white = true; page:Refresh() end)
+	allowed:SetPoint("LEFT", 118, 0)
+	local search = CreateInputBox(toolbar, 324, 26, L["LearnSearch"])
+	search:SetPoint("RIGHT", 0, 0)
+	search._onChanged = function() page:Refresh() end
+	local edit = _G.CreateFrame("Frame", nil, toolbar)
+	edit:SetSize(324, 30)
+	edit:SetPoint("RIGHT", 0, 0)
+	local input = CreateInputBox(edit, 184, 26, L["LearnName"])
+	input:SetPoint("LEFT", 0, 0)
+	local function Add()
+		local ok, err = C:AddAutoLearnWhitelist(input:GetText())
+		if not ok then summary:SetText("|cffff9966"..err.."|r"); return end
+		input:SetText("")
+		input:UpdatePlaceholder()
+	end
+	input:SetScript("OnEnterPressed", Add)
+	CreateButton(edit, L["Add"], 62, 26, "primary", Add):SetPoint("LEFT", 190, 0)
+	local clear = CreateButton(edit, L["ClearUp"], 66, 26, "danger", function()
+		ui.confirmModal:ShowConfirm(L["ClearUp"], L["LearnClearConfirm"], function() C:ClearAutoLearnWhitelist() end)
+	end)
+	clear:SetPoint("RIGHT", 0, 0)
+
+	local list = CreateVirtualList(page, 562, 288, 28, L["LearnEmpty"], function(row)
+		row.player = CreateLabel(row, "", "GameFontHighlight", COLORS.text)
+		row.player:SetPoint("LEFT", 10, 0)
+		row.player:SetWordWrap(false)
+		row.score = CreateLabel(row, "", "GameFontHighlightSmall", COLORS.text)
+		row.score:SetPoint("LEFT", 192, 0)
+		row.status = CreateLabel(row, "", "GameFontHighlightSmall", COLORS.muted)
+		row.status:SetPoint("LEFT", 248, 0)
+		row.allow = CreateButton(row, L["LearnAllow"], 88, 22, "default", function()
+			C:AddAutoLearnWhitelist(row._item.name)
+		end)
+		row.allow:SetPoint("RIGHT", -38, 0)
+		CreateButton(row, "×", 24, 20, "danger", function()
+			local item = row._item
+			if white then C:RemoveAutoLearnWhitelist(item.key) else B.Learner:Forget(item.guid) end
+		end):SetPoint("RIGHT", -6, 0)
+	end, function(row, item)
+		row.player:SetText(item.name)
+		row.player:SetWidth(white and 228 or 175)
+		local now = time()
+		if white then
+			row.score:SetText("")
+			row.allow:Hide()
+			local stamp = item.added
+			local when = "—"
+			if stamp > 0 and stamp <= now then
+				if now-stamp < 86400 then when = C:FormatTimeAgo(stamp, now)
+				elseif date then when = date("%Y-%m-%d", stamp) end
+			end
+			row.status:SetText(when)
+		else
+			row.allow:Show()
+			row.score:SetText(format("%.2f", item.score))
+			local active = C.db.enableAutoLearn and not C:IsPaused() and item.score >= C:GetAutoLearnThreshold()
+			local status = L["LearnWatching"]
+			if active then
+				local remaining = item.holdUntil - now
+				status = "|cffff8855"..L["LearnBlocking"]..(remaining > 0 and " · "..HoldLabel(remaining) or "").."|r"
+			end
+			row.status:SetText(status)
+		end
+	end)
+	list.frame:SetPoint("TOPLEFT", 0, -174)
+	function page:RefreshSummary()
+		local stats = C:GetAutoLearnStats()
+		toggle:SetChecked(C.db.enableAutoLearn)
+		for i, pill in ipairs(levels) do pill:SetActive(i == C.db.autoLearnLevel) end
+		summary:SetText(format(L["LearnSummary"], stats.threshold, stats.observing, stats.learning, stats.active))
+		reset:SetDisabledState(stats.observing+stats.learning+stats.identified == 0)
+		identified:SetLabel(format(L["LearnIdentified"], stats.identified))
+		allowed:SetLabel(format(L["LearnWhite"], stats.whitelisted))
+		identified:SetActive(not white)
+		allowed:SetActive(white)
+		clear:SetDisabledState(stats.whitelisted == 0)
+	end
+	function page:Refresh(keep)
+		self:RefreshSummary()
+		local data
+		if white then
+			search:Hide()
+			edit:Show()
+			data = C:GetAutoLearnWhitelistEntries()
+			list:SetEmptyText(L["LearnWhiteEmpty"])
+		else
+			edit:Hide()
+			search:Show()
+			local query = search:GetText() or ""
+			data = B.Learner:GetEntries(query)
+			list:SetEmptyText(query ~= "" and L["NoSearchMatches"] or L["LearnEmpty"])
+		end
+		list:SetData(data, keep)
+		RefreshHeaderAndSidebar()
+	end
+	return page
+end
+
+function C:OnAutoLearnUpdated(countsOnly)
+	if not ui.frame or not ui.frame:IsShown() then return end
+	if countsOnly then
+		if ui.activeTab == "learn" then ui.pages.learn:RefreshSummary() end
+		return
+	end
+	if ui.activeTab == "learn" then ui.pages.learn:Refresh(true)
+	elseif ui.navBadges.learn then ui.navBadges.learn:SetText(tostring(self:GetAutoLearnStats().active)) end
 end
 
 local function BuildFaqPage(parent)
@@ -2050,6 +2200,7 @@ local function EnsureMainFrame()
 		{key = "general", label = L["TabGeneral"]},
 		{key = "keywords", label = L["TabKeywords"], badge = true},
 		{key = "players", label = L["TabPlayers"], badge = true},
+		{key = "learn", label = L["TabLearn"], badge = true},
 		{key = "system", label = L["TabSystem"], badge = true},
 		{key = "loot", label = L["TabLoot"], badge = true},
 		{key = "log", label = L["TabLog"], badge = true},
@@ -2060,9 +2211,9 @@ local function EnsureMainFrame()
 
 	for i, def in ipairs(navDefs) do
 		local nav = _G.CreateFrame("Button", nil, sidebar)
-		nav:SetPoint("TOPLEFT", 8, -14 - (i - 1) * 39)
-		nav:SetPoint("TOPRIGHT", -8, -14 - (i - 1) * 39)
-		nav:SetHeight(34)
+		nav:SetPoint("TOPLEFT", 8, -12 - (i - 1) * 36)
+		nav:SetPoint("TOPRIGHT", -8, -12 - (i - 1) * 36)
+		nav:SetHeight(32)
 		SetFlatBackdrop(nav, {0, 0, 0, 0}, {0, 0, 0, 0})
 
 		local indicator = nav:CreateTexture(nil, "OVERLAY")
@@ -2111,6 +2262,7 @@ local function EnsureMainFrame()
 		general  = BuildGeneralPage(contentArea),
 		keywords = BuildKeywordsPage(contentArea),
 		players  = BuildPlayersPage(contentArea),
+		learn    = BuildLearnPage(contentArea),
 		faq      = BuildFaqPage(contentArea),
 		system   = BuildSystemPage(contentArea),
 		loot     = BuildLootPage(contentArea),

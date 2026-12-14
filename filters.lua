@@ -6,7 +6,7 @@ local B, L, C = unpack(ecf)
 local _G = _G
 local format, ipairs, max, min, pairs, tconcat, tonumber, tremove = format, ipairs, max, min, pairs, table.concat, tonumber, tremove
 -- WoW
-local Ambiguate, C_BattleNet_GetGameAccountInfoByGUID, C_Item_GetItemQualityByID, C_Timer_After, ChatTypeInfo, GetAchievementLink, GetPlayerInfoByGUID, GetTime, C_FriendList_IsFriend, IsGUIDInGroup, IsGuildMember, RAID_CLASS_COLORS = Ambiguate, C_BattleNet.GetGameAccountInfoByGUID, C_Item.GetItemQualityByID, C_Timer.After, ChatTypeInfo, GetAchievementLink, GetPlayerInfoByGUID, GetTime, C_FriendList.IsFriend, IsGUIDInGroup, IsGuildMember, RAID_CLASS_COLORS
+local Ambiguate, C_BattleNet_GetGameAccountInfoByGUID, C_Item_GetItemQualityByID, C_Timer_After, ChatTypeInfo, GetAchievementLink, GetPlayerInfoByGUID, GetTime, C_FriendList_IsFriend, IsGUIDInGroup, IsGuildMember, RAID_CLASS_COLORS = Ambiguate, C_BattleNet.GetGameAccountInfoByGUID, C_Item.GetItemQualityByID, C_Timer and C_Timer.After, ChatTypeInfo, GetAchievementLink, GetPlayerInfoByGUID, GetTime, C_FriendList.IsFriend, IsGUIDInGroup, IsGuildMember, RAID_CLASS_COLORS
 
 local playerName, playerServer
 
@@ -281,7 +281,7 @@ local function IsBurstSpam(player)
 	return #times >= BURST_THRESHOLD
 end
 
-local function ECFfilter(event,msg,player,flags,isExempt,isTrusted)
+local function ECFfilter(event,msg,player,flags,isExempt,isTrusted,guid,channelIndex)
 	local Event, group = chatEvents[event], EVENT_CHANNEL_GROUP[event]
 	-- don't filter player/system/GM/DEV
 	-- player == "" in local defense channel
@@ -290,12 +290,26 @@ local function ECFfilter(event,msg,player,flags,isExempt,isTrusted)
 	local filterString, msgLine, tooManyMarkers = NormalizeMessage(msg)
 
 	local db = C.db
+	local learn = db.enableAutoLearn and Event <= 3 and not isTrusted and type(guid) == "string"
+		and guid ~= "" and B:IsReadable(channelIndex) and not C:IsPlayerAutoLearnWhitelisted(player)
+	local now
+	if learn then
+		now = time()
+		local chan = event:sub(10)
+		if event == "CHAT_MSG_CHANNEL" and type(channelIndex) == "number" then chan = channelIndex end
+		if event == "CHAT_MSG_TEXT_EMOTE" then chan = "EMOTE" end
+		B.Learner:Observe(guid, player, chan, msg, msgLine, now)
+	end
 	if db.enableSymbolFilter and Event <= 3 and not isTrusted and tooManyMarkers then
 		return msgLine, L["ReasonTooManySymbols"], "symbol"
 	end
 	if Event <= 3 and not isTrusted then
 		local reason = ItemLinkReason(msg)
 		if reason then return msgLine, reason, "itemLink" end
+	end
+	if learn then
+		local blocked, score = B.Learner:ShouldBlock(guid, player, now)
+		if blocked then return msgLine, format(L["ReasonAutoLearnFmt"], score), "autoLearn" end
 	end
 	if db.enableAggressive and Event <= 3 and not isTrusted then
 		if blockedPlayers[player] >= 3 then
@@ -404,6 +418,9 @@ local function IsLetter(c)
 		or (c >= 0xFF21 and c <= 0xFF3A) or (c >= 0xFF41 and c <= 0xFF5A)
 		or (c >= 0x20000 and c <= 0x2FA1F)
 end
+
+-- Share the same UTF-8 validation and letter ranges with the learner.
+B.ReadCodepoint, B.IsLetter = ReadCodepoint, IsLetter
 
 local function SameWindow(chars, start, width)
 	for i = start, start + width - 1 do
@@ -575,9 +592,9 @@ end
 
 local function RecordBlockedHistory(player, guid, msg, event, reason, reasonType, matchedKeywords)
 	local class
-	if guid and guid ~= "" then
-		local _, classToken = GetPlayerInfoByGUID(guid)
-		if B:IsReadable(classToken) then class = classToken end
+	if guid and guid ~= "" and GetPlayerInfoByGUID then
+		local ok, _, classToken = pcall(GetPlayerInfoByGUID, guid)
+		if ok and B:IsReadable(classToken) then class = classToken end
 	end
 	table.insert(blockedHistory, 1, {
 		time = GetTime(),
@@ -600,7 +617,7 @@ end
 
 local prevLineID, prevEvent, filterResult, filterRewrittenMsg
 local function RunPreECFfilter(self, event, msg, ...)
-	local player, language, _, _, flags, _, _, _, _, lineID, guid = ...
+	local player, language, _, _, flags, _, channelIndex, _, _, lineID, guid = ...
 	if not B:IsReadable(msg, player, language, flags, lineID, guid) then return end
 	-- With multiple chat tabs one msg can trigger filters multiple times and repeatFilter will return wrong result
 	if not lineID or lineID ~= prevLineID or event ~= prevEvent then
@@ -628,10 +645,10 @@ local function RunPreECFfilter(self, event, msg, ...)
 		local isTrusted = friend or guild or group
 		local ex = C.db.exemptions
 		local exempt = (ex.friends and friend) or (ex.guild and guild) or (ex.group and group)
-		local result, reason, reasonType, keys = ECFfilter(event,msg,player,flags,exempt,isTrusted)
+		local result, reason, reasonType, keys = ECFfilter(event,msg,player,flags,exempt,isTrusted,guid,channelIndex)
 		filterResult = result
 		if result then
-			if not isTrusted then
+			if not isTrusted and reasonType ~= "autoLearn" then
 				blockedPlayers[player] = blockedPlayers[player] + 1
 				blockedMsgs[result] = blockedMsgs[result] + 1
 			end
@@ -762,6 +779,7 @@ local function AchievementReady()
 end
 
 local function AchievementFilter(self, event, msg, _, _, _, _, _, _, _, _, _, _, guid)
+	if not C_Timer_After then return false end
 	if C:IsPaused() then return end
 	if not B:IsReadable(msg, guid) then return end
 	if not C.db.enableCFA or not guid or not guid:find("Player") then return end
