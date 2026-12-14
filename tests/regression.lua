@@ -71,6 +71,8 @@ local function makeMockWidget(events, labels)
   function o:CreateTexture() return newObject('Texture') end
   function o:CreateFontString()
    local label = newObject('FontString')
+   label.parent = self
+   function label:GetStringHeight() return self.measuredHeight or 0 end
    labels[#labels+1] = label
    return label
   end
@@ -1268,6 +1270,41 @@ test('stepper buttons honor item filter switch and scale reset',function()
  assert(c.db.ui.scale==1.05)
  click(reset)
  assert(c.db.ui.scale==1)
+end)
+
+test('FAQ measures again after hidden zero heights and clamps old scroll offsets',function()
+ local c,_,env=setup()
+ assert(c:ShowUI('general'))
+ local questions={}
+ for _,label in ipairs(env.labels) do
+  local card=label.parent
+  if card.question==label then
+   assert(card:GetHeight()==126 and card.answer._point[3]==-68)
+   label.measuredHeight=60
+   card.answer.measuredHeight=100
+   questions[#questions+1]=card
+  end
+ end
+ assert(#questions==3)
+ local content=questions[1].parent
+ local sf=content.parent
+ local bar
+ for _,w in ipairs(env.widgets) do
+  if w.parent==sf.parent and w._kind=='Slider' then bar=w end
+ end
+ assert(not bar:IsShown())
+ assert(c:ShowUI('faq'))
+ assert(questions[1]:GetHeight()==202 and questions[1].answer._point[3]==-86)
+ assert(questions[2]._point[3]==-212 and questions[3]._point[3]==-424)
+ assert(content:GetHeight()==636 and bar:IsShown() and bar._max==174)
+ sf:SetVerticalScroll(150)
+ for _,card in ipairs(questions) do
+  card.question.measuredHeight=-1
+  card.answer.measuredHeight=20
+ end
+ assert(c:ShowUI('general') and c:ShowUI('faq'))
+ assert(questions[1]:GetHeight()==104 and content:GetHeight()==342)
+ assert(not bar:IsShown() and bar:GetValue()==0 and sf:GetVerticalScroll()==0)
 end)
 
 print(string.format('%d/%d passed',total-failures,total))

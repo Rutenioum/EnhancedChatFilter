@@ -699,7 +699,7 @@ local function RefreshHeaderAndSidebar()
 		ui.headerBadge:SetText(format(L["SessionBlockedBadge"], FormatBlockedCount(stats.blockedCount)))
 	end
 	if ui.navBadges then
-		ui.navBadges.players:SetText(tostring(stats.manualPlayerCount))
+		if ui.navBadges.players then ui.navBadges.players:SetText(tostring(stats.manualPlayerCount)) end
 		if ui.navBadges.keywords then ui.navBadges.keywords:SetText(tostring(stats.keywordCount)) end
 		if ui.navBadges.log then ui.navBadges.log:SetText(tostring(stats.historyCount)) end
 		if ui.navBadges.loot then
@@ -1376,32 +1376,58 @@ local function BuildFaqPage(parent)
 	local bar = CreateSlimScrollBar(page, function(value) sf:SetVerticalScroll(value) end)
 	bar:SetPoint("TOPRIGHT", 0, 0)
 	bar:SetPoint("BOTTOMRIGHT", 0, 0)
-	local height = 0
+	local cards, limit = {}, 0
 	for i = 1, 3 do
 		local card = _G.CreateFrame("Frame", nil, content)
-		card:SetPoint("TOPLEFT", 0, -height)
 		card:SetWidth(548)
 		SetFlatBackdrop(card, COLORS.cardBg, COLORS.borderDim)
-		local function Paragraph(key, font, color, top)
+		local function Paragraph(key, font, color)
 			local label = CreateLabel(card, L[key..i], font, color)
 			label:SetWidth(516)
 			label:SetWordWrap(true)
-			label:SetPoint("TOPLEFT", 16, -top)
-			return top + (label.GetStringHeight and label:GetStringHeight() or 42)
+			return label
 		end
-		local titleEnd = Paragraph("FaqQuestion", "GameFontNormal", COLORS.accent, 14)
-		local bottom = Paragraph("FaqAnswer", "GameFontHighlight", COLORS.text, titleEnd+12) + 16
-		card:SetHeight(bottom)
-		height = height + bottom + 10
+		card.question = Paragraph("FaqQuestion", "GameFontNormal", COLORS.accent)
+		card.question:SetPoint("TOPLEFT", 16, -14)
+		card.answer = Paragraph("FaqAnswer", "GameFontHighlight", COLORS.text)
+		cards[i] = card
 	end
-	content:SetHeight(height)
-	local limit = max(0, height - 462)
-	bar:SetMinMaxValues(0, limit)
-	if limit == 0 then bar:Hide() end
+
+	local function TextHeight(label)
+		local h = label.GetStringHeight and label:GetStringHeight() or 0
+		return h > 0 and h or 42
+	end
+
+	-- Hidden font strings can report zero until the tab is visible.
+	local function Layout()
+		local height = 0
+		for _, card in ipairs(cards) do
+			card:ClearAllPoints()
+			card:SetPoint("TOPLEFT", 0, -height)
+			local answerTop = 14 + TextHeight(card.question) + 12
+			card.answer:ClearAllPoints()
+			card.answer:SetPoint("TOPLEFT", 16, -answerTop)
+			local bottom = answerTop + TextHeight(card.answer) + 16
+			card:SetHeight(bottom)
+			height = height + bottom + 10
+		end
+		content:SetHeight(height)
+		local view = sf:GetHeight() or 0
+		limit = max(0, height - (view > 0 and view or 462))
+		local offset = min(limit, max(0, sf:GetVerticalScroll() or 0))
+		bar:SetMinMaxValues(0, limit)
+		bar:SetValue(offset)
+		sf:SetVerticalScroll(offset)
+		if limit > 0 then bar:Show() else bar:Hide() end
+	end
+	Layout()
 	sf:SetScript("OnMouseWheel", function(_, delta)
 		bar:SetValue(max(0, min(limit, bar:GetValue()-delta*32)))
 	end)
-	function page:Refresh() RefreshHeaderAndSidebar() end
+	function page:Refresh()
+		Layout()
+		RefreshHeaderAndSidebar()
+	end
 	return page
 end
 
