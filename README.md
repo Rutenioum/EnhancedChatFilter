@@ -1,6 +1,6 @@
 # EnhancedChatFilter Forever
 
-Version: `1.3.0` (SemVer) · Author: `Rutenioum` · License: `All Rights Reserved` · Game: World of Warcraft Forever (`Interface 16001`) · Locales: `enUS` / `zhCN` / `zhTW`
+Version: `1.3.1` (SemVer) · Author: `Rutenioum` · License: `All Rights Reserved` · Game: World of Warcraft Forever (`Interface 16001`) · Locales: `enUS` / `zhCN` / `zhTW`
 
 Modern standalone chat, keyword, anti-spam, and loot filter for World of Warcraft Forever, with zero AceGUI/AceConfig dependency.
 
@@ -24,7 +24,14 @@ Modern standalone chat, keyword, anti-spam, and loot filter for World of Warcraf
 
 ---
 
-## v1.3.0 使用说明 / Quick guide
+## v1.3.1 使用说明 / Quick guide
+
+- **短时多行连发过滤** 默认开启。在「常规过滤 → 防刷屏设置」中可单独关闭。按玩家统计最近 1 秒内进入此规则的消息，内容不同也计数，从第 3 条起拦截，日志归入「重复」。公共频道、说话、喊话、表情和密语共用计数，受频道矩阵「重复」列控制。好友、公会成员、队友及小队、团队、副本频道豁免。原有「重复消息过滤」独立生效，公共频道 0.6 秒内的第 2 条发言仍可能被该规则拦截。
+- **姓名与菜单**。无限服单位接口分别返回名和姓时，按空格拼接。补充目标、焦点和敌对玩家右键菜单入口。若旧名单中已有误写成「名-姓」的条目，请移除后重新添加。
+- **字符识别**。关键词及重复检测将全角小写字母和部分西里尔、希腊同形字还原为拉丁字母。匹配时请留意多语种短词可能出现的误判。
+- **异常保护**。聊天过滤处理出错时放行当前消息，连续出错 5 次后自动暂停。点击标题栏恢复按钮或输入 `/ecf pause` 恢复。
+
+**Rapid message bursts** is enabled by default. It blocks the third and subsequent messages from the same stranger in a rolling one-second window, even when the text varies. The existing duplicate filter retains its own 0.6-second public channel rule. The update also handles split character names on Forever, adds target and focus menu entries, and normalizes fullwidth lowercase and selected Cyrillic and Greek lookalikes. A chat filter error lets the message through. After five consecutive errors, use `/ecf pause` to resume filtering.
 
 - **屏蔽玩家**。在聊天框、频道成员列表或玩家头像上右键选择「加入 ECF 屏蔽名单」，也可输入 `/ecf block 名 姓`。名单可搜索、移除和清空。手动屏蔽优先于关系豁免与频道矩阵，覆盖插件已监听的聊天频道，并自动拒绝对方的组队邀请。消息计入拦截日志，自动违规分保持独立。暂停过滤时一并暂停。若客户端没有右键菜单接口，请使用命令或管理页。
 - **物品链接过多过滤**。在「常规过滤 → 聊天净化」调整阈值，范围 2–6 件，默认开启且阈值为 4。公共频道、说话、喊话、表情和密语按原消息中的物品链接数量判定，同一件物品重复粘贴也计数。好友、公会成员和当前队友豁免。小队、团队和副本频道可正常发送装备清单。

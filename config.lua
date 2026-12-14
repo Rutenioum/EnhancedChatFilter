@@ -38,6 +38,7 @@ local defaults = {
 	enableAggressive = false, -- Aggressive Filter
 	enableRepeat = true, -- repeatFilter
 	enableMergeRepeat = true,
+	enableBurstFilter = true,
 	enableInvite = false, -- block invite from strangers
 	enableLanguage = false, -- block other languages, like common/orcish
 	enableCommunity = false, -- block community invite
@@ -189,8 +190,31 @@ function C:NormalizePlayerName(input, server)
 	return name:lower(), name
 end
 
+function C:IsForeverClient()
+	if not GetBuildInfo then return false end
+	local _, _, _, toc = GetBuildInfo()
+	toc = tonumber(toc) or 0
+	return toc >= 16000 and toc < 20000
+end
+
+function C:GetUnitPlayerName(unit)
+	if not UnitName or not B:IsReadable(unit) then return end
+	local first, second = UnitName(unit)
+	if not B:IsReadable(first, second) or type(first) ~= "string" or first == "" then return end
+	if self:IsForeverClient() and not first:find(" ", 1, true) and type(second) == "string" and second ~= "" then
+		local home = GetRealmName()
+		if B:IsReadable(home) and type(home) == "string" and RealmKey(home) == RealmKey(second) then
+			return first, nil
+		end
+		return first .. " " .. second, nil
+	end
+	return first, second
+end
+
 function C:IsOwnPlayer(key)
-	return key and key == self:NormalizePlayerName(GetUnitName("player"))
+	if not key then return false end
+	return key == self:NormalizePlayerName(GetUnitName("player"))
+		or key == self:NormalizePlayerName(self:GetUnitPlayerName("player"))
 end
 
 function C:IsPlayerManuallyBlocked(name, server)
@@ -264,7 +288,7 @@ B:AddInitScript(function()
 		if C.db[k] == nil then C.db[k] = CopyDefaults(v) end
 	end
 	local db = C.db
-	for _, key in ipairs({"enableItemLinkFilter", "enableSymbolFilter", "enableSystemFilter", "enableUIErrorsFilter", "enableCrossRepeat", "enableMergeRepeat", "blackWordFilterGroup", "repeatFilterGroup"}) do
+	for _, key in ipairs({"enableItemLinkFilter", "enableSymbolFilter", "enableSystemFilter", "enableUIErrorsFilter", "enableCrossRepeat", "enableMergeRepeat", "enableBurstFilter", "blackWordFilterGroup", "repeatFilterGroup"}) do
 		if type(db[key]) ~= "boolean" then db[key] = defaults[key] end
 	end
 	local function repair(target, template)
@@ -822,7 +846,7 @@ end
 function C:InferReasonCategory(entry)
 	local rt = entry and entry.reasonType
 	if rt == "keyword" or rt == "lesser" then return "keyword" end
-	if rt == "repeat" or rt == "crossRepeat" then return "repeat" end
+	if rt == "repeat" or rt == "crossRepeat" or rt == "burst" then return "repeat" end
 	if rt == "aggressive" then return "aggressive" end
 	if rt then return "other" end
 	local reason = entry and entry.reason or ""
@@ -939,9 +963,11 @@ function C:SetMinimapButtonShown(shown)
 end
 
 C.paused = false
+C.filterErrorCount = 0
 function C:IsPaused() return self.paused end
 function C:SetPaused(value)
 	self.paused = not not value
+	self.filterErrorCount = 0
 	if self.OnConfigChanged then pcall(self.OnConfigChanged, self, "paused") end
 end
 function C:TogglePaused() self:SetPaused(not self.paused) end

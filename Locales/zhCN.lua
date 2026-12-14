@@ -279,3 +279,11 @@ L["FaqQuestion3"] = "3. 正则是什么？"
 L["FaqAnswer3"] = "不知道的请不要用。不知道的请不要用。不知道的请不要用。\n如果你想学习请自行百度/谷歌/豆包/DeepSeek。\nLua的正则符号是%"
 L["FaqQuestion4"] = "4. 作者署名与唯一官方发布地址"
 L["FaqAnswer4"] = "作者：Rutenioum  ｜  许可证：All Rights Reserved\nGitHub：https://github.com/Rutenioum/EnhancedChatFilter\nCurseForge：https://www.curseforge.com/wow/addons/enhancedchatfilter-forever\n以上为本插件唯一官方发布渠道。未经作者书面授权，禁止任何第三方插件平台或插件管理器爬取、镜像、二次打包或重新分发。"
+
+-- 1.3.1
+L["BurstFilter"] = "短时多行连发过滤"
+L["SubBurstFilter"] = "同一陌生人 1 秒内连续发言，从第 3 条起拦截。"
+L["BurstFilterTooltip"] = "不同内容也计数。适用于频道矩阵中开启「重复」的公共频道、说话、喊话、表情和密语。好友、公会成员及队友豁免。"
+L["ReasonBurstFilter"] = "[短时连发]"
+L["FilterErrorSkipped"] = "过滤异常，已放行本条消息。%s"
+L["FilterAutoPaused"] = "连续 5 次过滤异常，已自动暂停过滤。输入 /ecf pause 恢复。"

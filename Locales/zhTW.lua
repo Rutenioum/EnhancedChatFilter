@@ -279,3 +279,11 @@ L["FaqQuestion3"] = "3. 什麼是正規表示式？"
 L["FaqAnswer3"] = "此選項使用 Lua 模式。若不熟悉，建議先不要使用。\n可搜尋 Lua 模式的教學。Lua 模式的跳脫符號是 %。"
 L["FaqQuestion4"] = "4. 作者署名與唯一官方發布位址"
 L["FaqAnswer4"] = "作者：Rutenioum  ｜  授權條款：All Rights Reserved\nGitHub：https://github.com/Rutenioum/EnhancedChatFilter\nCurseForge：https://www.curseforge.com/wow/addons/enhancedchatfilter-forever\n以上為本插件唯一官方發布管道。未經作者書面授權，禁止任何第三方插件平台或管理器爬取、鏡像、二次打包或重新分發。"
+
+-- 1.3.1
+L["BurstFilter"] = "短時間連續發言過濾"
+L["SubBurstFilter"] = "同一陌生人 1 秒內連續發言，從第 3 則起攔截。"
+L["BurstFilterTooltip"] = "不同內容也計入。適用於頻道矩陣中開啟「重複」的公共頻道、說話、喊話、表情與密語。好友、公會成員及隊友豁免。"
+L["ReasonBurstFilter"] = "[短時連發]"
+L["FilterErrorSkipped"] = "過濾異常，已放行此則訊息。%s"
+L["FilterAutoPaused"] = "連續 5 次過濾異常，已自動暫停過濾。輸入 /ecf pause 恢復。"

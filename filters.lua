@@ -12,6 +12,20 @@ local playerName, playerServer
 
 -- Some UTF-8 symbols that will be auto-changed
 local UTF8Symbols = {
+	-- Fullwidth lowercase
+	["ａ"]="a", ["ｂ"]="b", ["ｃ"]="c", ["ｄ"]="d", ["ｅ"]="e", ["ｆ"]="f", ["ｇ"]="g", ["ｈ"]="h",
+	["ｉ"]="i", ["ｊ"]="j", ["ｋ"]="k", ["ｌ"]="l", ["ｍ"]="m", ["ｎ"]="n", ["ｏ"]="o", ["ｐ"]="p",
+	["ｑ"]="q", ["ｒ"]="r", ["ｓ"]="s", ["ｔ"]="t", ["ｕ"]="u", ["ｖ"]="v", ["ｗ"]="w", ["ｘ"]="x",
+	["ｙ"]="y", ["ｚ"]="z",
+	-- Cyrillic lookalikes
+	["а"]="a", ["в"]="b", ["е"]="e", ["ё"]="e", ["к"]="k", ["м"]="m", ["н"]="h", ["о"]="o",
+	["р"]="p", ["с"]="c", ["т"]="t", ["у"]="y", ["х"]="x", ["ѕ"]="s", ["і"]="i", ["ј"]="j",
+	["А"]="A", ["В"]="B", ["Е"]="E", ["Ё"]="E", ["К"]="K", ["М"]="M", ["Н"]="H", ["О"]="O",
+	["Р"]="P", ["С"]="C", ["Т"]="T", ["У"]="Y", ["Х"]="X", ["Ѕ"]="S", ["І"]="I", ["Ј"]="J",
+	-- Greek lookalikes
+	["α"]="a", ["β"]="b", ["ε"]="e", ["ι"]="i", ["κ"]="k", ["ν"]="v", ["ο"]="o", ["ρ"]="p",
+	["τ"]="t", ["υ"]="u", ["χ"]="x", ["Α"]="A", ["Β"]="B", ["Ε"]="E", ["Ι"]="I", ["Κ"]="K",
+	["Ν"]="N", ["Ο"]="O", ["Ρ"]="P", ["Τ"]="T", ["Υ"]="Y", ["Χ"]="X",
 	["\226\128\139"] = "",
 	["\226\128\140"] = "",
 	["\226\128\141"] = "",
@@ -240,6 +254,33 @@ local function ItemLinkReason(msg)
 	if count >= C.db.itemLinkThreshold then return format(L["ReasonTooManyItemLinks"], count) end
 end
 
+local BURST_WINDOW, BURST_THRESHOLD = 1, 3
+local burstCache, burstPlayers, lastBurstSweep = {}, 0, 0
+
+local function IsBurstSpam(player)
+	local now = GetTime()
+	if now - lastBurstSweep >= 30 or (burstPlayers >= 200 and now - lastBurstSweep > BURST_WINDOW) then
+		for name, times in pairs(burstCache) do
+			if now - times[#times] > BURST_WINDOW then
+				burstCache[name] = nil
+				burstPlayers = burstPlayers - 1
+			end
+		end
+		lastBurstSweep = now
+	end
+	local times = burstCache[player]
+	if not times then
+		times = {}
+		burstCache[player] = times
+		burstPlayers = burstPlayers + 1
+	end
+	while times[1] and (#times >= BURST_THRESHOLD or now - times[1] > BURST_WINDOW) do
+		tremove(times, 1)
+	end
+	times[#times+1] = now
+	return #times >= BURST_THRESHOLD
+end
+
 local function ECFfilter(event,msg,player,flags,isExempt,isTrusted)
 	local Event, group = chatEvents[event], EVENT_CHANNEL_GROUP[event]
 	-- don't filter player/system/GM/DEV
@@ -307,6 +348,11 @@ local function ECFfilter(event,msg,player,flags,isExempt,isTrusted)
 
 	if db.enableCrossRepeat and not isExempt and (event == "CHAT_MSG_CHANNEL" or event == "CHAT_MSG_SAY" or event == "CHAT_MSG_YELL") and IsCrossRepeat(msgLine) then
 		return msgLine, L["ReasonCrossRepeat"], "crossRepeat"
+	end
+
+	if db.enableBurstFilter and Event <= 3 and not isTrusted and not isExempt
+		and C:IsChannelRuleEnabled(group, "repeat") and IsBurstSpam(player) then
+		return msgLine, L["ReasonBurstFilter"], "burst"
 	end
 
 	-- Repeat Filter
@@ -553,8 +599,7 @@ local function RecordBlockedHistory(player, guid, msg, event, reason, reasonType
 end
 
 local prevLineID, prevEvent, filterResult, filterRewrittenMsg
-local function PreECFfilter(self, event, msg, ...)
-	if C:IsPaused() then return end
+local function RunPreECFfilter(self, event, msg, ...)
 	local player, language, _, _, flags, _, _, _, _, lineID, guid = ...
 	if not B:IsReadable(msg, player, language, flags, lineID, guid) then return end
 	-- With multiple chat tabs one msg can trigger filters multiple times and repeatFilter will return wrong result
@@ -598,9 +643,35 @@ local function PreECFfilter(self, event, msg, ...)
 			local changed, text = B:CollapseRepeatedSegments(msg)
 			if changed then filterRewrittenMsg = L["MergeRepeatPrefix"] .. text end
 		end
+	else
+		-- Cached callbacks are not new attempts, even after a failed first pass.
+		return filterResult, filterRewrittenMsg, true
 	end
-	if filterResult then return true end
-	if filterRewrittenMsg then return false, filterRewrittenMsg, ... end
+	return filterResult, filterRewrittenMsg
+end
+
+local MAX_FILTER_ERRORS = 5
+local function ReportFilterError(err)
+	local detail = B:IsReadable(err) and tostring(err) or "?"
+	print("|cffff9933ECF|r", format(L["FilterErrorSkipped"], detail))
+end
+
+local function PreECFfilter(self, event, msg, ...)
+	if C:IsPaused() then return end
+	local ok, block, rewritten, cached = pcall(RunPreECFfilter, self, event, msg, ...)
+	if not ok then
+		filterResult, filterRewrittenMsg = nil, nil
+		C.filterErrorCount = C.filterErrorCount + 1
+		if C.filterErrorCount == 1 then pcall(ReportFilterError, block) end
+		if C.filterErrorCount >= MAX_FILTER_ERRORS then
+			C:SetPaused(true)
+			pcall(print, "|cffff5555ECF|r", L["FilterAutoPaused"])
+		end
+		return
+	end
+	if not cached then C.filterErrorCount = 0 end
+	if block then return true end
+	if rewritten then return false, rewritten, ... end
 end
 
 -- MonsterSayFilter
@@ -774,7 +845,8 @@ local function ExtractMenuTarget(data)
 			local own = UnitIsUnit(unit, "player")
 			if not B:IsReadable(own) or own then return end
 		end
-		if UnitName then name, server = UnitName(unit) end
+		name, server = C:GetUnitPlayerName(unit)
+		if not name then return end
 	end
 	if not B:IsReadable(name, server) then return end
 	if not name or name == "" then
@@ -802,7 +874,8 @@ end
 B:AddInitScript(function()
 	if not Menu or not Menu.ModifyMenu then return end
 	for _, tag in ipairs({"MENU_UNIT_FRIEND", "MENU_UNIT_CHAT_ROSTER", "MENU_UNIT_PLAYER",
-		"MENU_UNIT_PARTY", "MENU_UNIT_RAID_PLAYER"}) do
+		"MENU_UNIT_PARTY", "MENU_UNIT_RAID_PLAYER", "MENU_UNIT_TARGET",
+		"MENU_UNIT_FOCUS", "MENU_UNIT_ENEMY_PLAYER"}) do
 		pcall(Menu.ModifyMenu, tag, AddPlayerMenu)
 	end
 end)
@@ -885,6 +958,7 @@ end)
 -- init
 B:AddInitScript(function()
 	playerName, playerServer = GetUnitName("player"), GetRealmName()
+	if C:IsForeverClient() then playerName = C:GetUnitPlayerName("player") or playerName end
 	LoadBlockedPlayers()
 	for i=1, GetNumLanguages() do availableLanguages[GetLanguageByIndex(i)] = true end
 	-- Disable community invite

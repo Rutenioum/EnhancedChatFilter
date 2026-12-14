@@ -278,3 +278,11 @@ L["FaqQuestion3"] = "3. What is Regex?"
 L["FaqAnswer3"] = "This option uses Lua patterns. Leave it off unless you know how they work.\nSearch for Lua patterns to learn more. The escape character is %."
 L["FaqQuestion4"] = "4. Author & Official Release Channels"
 L["FaqAnswer4"] = "Author: Rutenioum  |  License: All Rights Reserved\nOfficial GitHub: https://github.com/Rutenioum/EnhancedChatFilter\nOfficial CurseForge: https://www.curseforge.com/wow/addons/enhancedchatfilter-forever\nThese are the sole authorized release channels. Unauthorized mirroring, scraping, or redistribution by third-party platforms is prohibited."
+
+-- 1.3.1
+L["BurstFilter"] = "Rapid message bursts"
+L["SubBurstFilter"] = "Block the third and later messages from a stranger within one second."
+L["BurstFilterTooltip"] = "Counts different messages too. Applies to public channels, Say, Yell, emotes and whispers with Repeats enabled. Friends, guildmates and group members are exempt."
+L["ReasonBurstFilter"] = "[Burst spam]"
+L["FilterErrorSkipped"] = "Filter error. Message allowed. %s"
+L["FilterAutoPaused"] = "Filtering paused after 5 consecutive errors. Type /ecf pause to resume."

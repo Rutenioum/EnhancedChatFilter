@@ -81,7 +81,7 @@ local function makeMockWidget(events, labels)
  return newObject
 end
 
-local function setup(modern, saved, noLibs, failRegistration, withUI, locale, readBubble)
+local function setup(modern, saved, noLibs, failRegistration, withUI, locale, readBubble, toc)
  local env = setmetatable({}, {__index = _G})
  env._G = env
  env.format, env.max, env.min, env.tremove = string.format, math.max, math.min, table.remove
@@ -115,7 +115,15 @@ local function setup(modern, saved, noLibs, failRegistration, withUI, locale, re
   env.Menu={ModifyMenu=function(tag,callback) env.menus[tag]=callback end}
   env.UnitIsUnit=function(unit) return unit=='player' end
   env.UnitIsPlayer=function(unit) return unit~='npc' end
-  env.UnitName=function() return 'Other','Realm' end
+  env.GetBuildInfo=function() return 'version','build','date',toc end
+  env.UnitName=function(unit)
+   if toc==16001 then
+    if unit=='player' then return '自','己' end
+    return '问','世间'
+   end
+   if unit=='player' then return 'Self','Realm' end
+   return 'Other','Realm'
+  end
  end
  env.GetUnitName = function() return 'Self' end
  env.GetRealmName = function() return 'Realm' end
@@ -148,7 +156,7 @@ local function setup(modern, saved, noLibs, failRegistration, withUI, locale, re
  env.C_AddOns = {
   GetAddOnMetadata = function(_, field)
    if field == 'Title' then return 'EnhancedChatFilter Forever' end
-   if field == 'Version' then return '1.3.0' end
+   if field == 'Version' then return '1.3.1' end
   end,
  }
  env.C_CVar = {GetCVar = function(key)
@@ -496,8 +504,8 @@ end)
 test('display name and SemVer version formatting', function()
  local c = setup()
  assert(c:GetDisplayName() == 'EnhancedChatFilter Forever')
- assert(c:GetVersion() == '1.3.0')
- assert(c:FormatVersion() == 'v1.3.0')
+ assert(c:GetVersion() == '1.3.1')
+ assert(c:FormatVersion() == 'v1.3.1')
 end)
 test('enUS acts as default fallback locale on English clients', function()
  local env = setmetatable({GetLocale = function() return 'enUS' end}, {__index = _G})
@@ -602,6 +610,7 @@ end)
 
 test('punctuation and invalid tags pass the marker filter',function()
  local c,chat=setup()
+ c.db.enableBurstFilter=false -- isolate this rule from rapid submissions
  c.db.enableRepeat=false
  for i,s in ipairs({'+++++','!!!!!!!','~~~~~~~','=1','⭐⭐⭐⭐','{rt0}{rt9}{rt10}','{r t1}{rt1}','{rt1}!!!!!'}) do
   local msg=string.rep('!',40)..s
@@ -611,6 +620,7 @@ end)
 
 test('all eight raid markers share the two-marker threshold',function()
  local c,chat,env=setup()
+ c.db.enableBurstFilter=false -- isolate this rule from rapid submissions
  c.db.enableRepeat=false
  for i=1,8 do
   local tag='{rt'..i..'}'
@@ -730,6 +740,7 @@ end)
 
 test('public sticky dedup, short exemptions, normalization and expiry',function()
  local c,chat,env=setup()
+ c.db.enableBurstFilter=false -- isolate this rule from rapid submissions
  c.db.enableRepeat=false
  c.db.enableCrossRepeat=true
  for _,s in ipairs({'1','++','进组','abcde'}) do
@@ -750,6 +761,7 @@ end)
 
 test('active cross-player keys survive cache sweeps',function()
  local c,chat=setup()
+ c.db.enableBurstFilter=false -- isolate this rule from rapid submissions
  c.db.enableRepeat=false
  c.db.enableCrossRepeat=true
  for i=1,410 do assert(not chat('CHAT_MSG_CHANNEL','message'..i,i)) end
@@ -966,6 +978,7 @@ end)
 
 test('merge follows repeat column even when same-player filtering is off',function()
  local c,chat=setup()
+ c.db.enableBurstFilter=false -- isolate this rule from rapid submissions
  c.db.enableRepeat=false
  local s='来奶萨来奶萨'
  for i,event in ipairs({'CHAT_MSG_CHANNEL','CHAT_MSG_SAY','CHAT_MSG_YELL'}) do
@@ -1305,6 +1318,161 @@ test('FAQ measures again after hidden zero heights and clamps old scroll offsets
  assert(c:ShowUI('general') and c:ShowUI('faq'))
  assert(questions[1]:GetHeight()==104 and content:GetHeight()==456)
  assert(not bar:IsShown() and bar:GetValue()==0 and sf:GetVerticalScroll()==0)
+end)
+
+test('Forever split unit names match chat and all eight menu tags',function()
+ local c,chat,env=setup(true,nil,false,false,true,nil,nil,16001)
+ assert(c:IsForeverClient() and c:GetUnitPlayerName('player')=='自 己')
+ assert(not c:AddManualBlockedPlayer('自 己') and not c:AddManualBlockedPlayer('Self'))
+ local function action(tag,data)
+  local root={CreateButton=function(self,_,fn) self.fn=fn end}
+  env.menus['MENU_UNIT_'..tag](nil,root,data)
+  return root.fn
+ end
+ for _,tag in ipairs({'FRIEND','CHAT_ROSTER','PLAYER','PARTY','RAID_PLAYER','TARGET','FOCUS','ENEMY_PLAYER'}) do
+  assert(not action(tag,{unit='player'}) and not action(tag,{unit='npc'}))
+  assert(not action(tag,{name='自 己'}))
+  assert(action(tag,{unit='target'}))
+ end
+ action('TARGET',{unit='target'})()
+ assert(c:IsPlayerManuallyBlocked('问 世间') and not c:IsPlayerManuallyBlocked('问-世间'))
+ assert(chat('CHAT_MSG_SAY','hello',1,nil,'问 世间'))
+ assert(c.blockedHistory[1].reasonType=='manualPlayer')
+ action('CHAT_ROSTER',{name='问 世间'})()
+ assert(not c:IsPlayerManuallyBlocked('问 世间'))
+ c:AddBlackWord('spam')
+ assert(not chat('CHAT_MSG_SAY','spam',2,nil,'自 己'))
+ env.UnitName=function() return '问',{secret=true} end
+ assert(not action('FOCUS',{unit='focus',name='Unrelated'}))
+end)
+
+test('realm guard, full names, client boundaries and non-Forever realm preservation',function()
+ local c,_,env=setup(true)
+ env.UnitName=function() return 'Alex','New Realm' end
+ for _,toc in ipairs({15999,16000,19999,20000}) do
+  env.GetBuildInfo=function() return nil,nil,nil,toc end
+  local name,server=c:GetUnitPlayerName('focus')
+  if toc>=16000 and toc<20000 then assert(name=='Alex New Realm' and server==nil)
+  else assert(name=='Alex' and server=='New Realm') end
+ end
+ env.GetBuildInfo=function() return nil,nil,nil,16001 end
+ env.UnitName=function() return 'Alex','r Ealm' end
+ local name,server=c:GetUnitPlayerName('target')
+ assert(name=='Alex' and not server)
+ env.UnitName=function() return 'First Last','Last' end
+ assert(c:GetUnitPlayerName('target')=='First Last')
+end)
+
+test('fullwidth, Greek and Cyrillic lookalikes normalize without changing numbers',function()
+ local c,chat,_,_,_,_,base=setup()
+ assert(base.utf8replace('ａｂｃｄｅｆｇｈｉｊｋｌｍｎｏｐｑｒｓｔｕｖｗｘｙｚ')=='abcdefghijklmnopqrstuvwxyz')
+ assert(base.utf8replace('авеёкмнорстухѕіјАВЕЁКМНОРСТУХЅІЈ')=='abeekmhopctyxsijABEEKMHOPCTYXSIJ')
+ assert(base.utf8replace('αβεικνορτυχΑΒΕΙΚΝΟΡΤΥΧ')=='abeikvoptuxABEIKNOPTYX')
+ c:BatchAddBlackWords('vx,cope,100治疗,65法强')
+ for i,s in ipairs({'νχ','ｖｘ','Vх','соре','100治疗','65法强'}) do
+  assert(chat('CHAT_MSG_CHANNEL',s,i))
+  assert(c.blockedHistory[1].reasonType=='keyword' and c:TestMessage(s).blocked)
+ end
+end)
+
+test('burst defaults, continuous sliding window, duplicate callbacks and expiry',function()
+ local c,chat,env=setup(false,{enableBurstFilter='bad',enableRepeat=false,enableMergeRepeat=false})
+ assert(c.db.enableBurstFilter)
+ for i,t in ipairs({100,100.5,101,101.2,101.4}) do
+  env.now=t
+  for window=1,3 do assert((not not chat('CHAT_MSG_CHANNEL','line'..i,i))==(i>=3)) end
+ end
+ assert(c.sessionBlockedCount==3 and c.blockedHistory[1].reasonType=='burst')
+ assert(c:InferReasonCategory(c.blockedHistory[1])=='repeat')
+ env.now=102.41
+ assert(not chat('CHAT_MSG_CHANNEL','again',6))
+ assert(not chat('CHAT_MSG_WHISPER','two',7))
+ assert(chat('CHAT_MSG_YELL','three',8))
+ assert(not chat('CHAT_MSG_SAY','other',9,nil,'Another'))
+end)
+
+test('default burst filter coexists with existing channel throttling',function()
+ local c,chat,env=setup()
+ assert(c.db.enableBurstFilter and c.db.enableRepeat)
+ assert(not chat('CHAT_MSG_CHANNEL','alpha',1))
+ env.now=100.25
+ assert(chat('CHAT_MSG_CHANNEL','bravo',2))
+ assert(c.blockedHistory[1].reasonType=='repeat')
+ env.now=100.75
+ assert(chat('CHAT_MSG_CHANNEL','charlie',3))
+ assert(c.blockedHistory[1].reasonType=='burst')
+ env.now=102
+ assert(not chat('CHAT_MSG_CHANNEL','delta',4))
+ assert(c.filterErrorCount==0)
+end)
+
+test('burst excludes trusted players, groups, paused and disabled channels',function()
+ local c,chat=setup(false,{enableRepeat=false})
+ for i=1,5 do
+  for _,g in ipairs({'friend','guild','group'}) do assert(not chat('CHAT_MSG_SAY','t'..i,i,'Player-'..g,g)) end
+  for _,e in ipairs({'PARTY','RAID','INSTANCE_CHAT'}) do assert(not chat('CHAT_MSG_'..e,'msg'..i,i)) end
+ end
+ c.db.channelMatrix.say['repeat']=false
+ for i=1,4 do assert(not chat('CHAT_MSG_SAY','say'..i,i)) end
+ c:SetPaused(true)
+ for i=1,4 do assert(not chat('CHAT_MSG_CHANNEL','paused'..i,i)) end
+ c:SetPaused(false)
+ c:SetSetting('enableBurstFilter',false)
+ for i=1,4 do assert(not chat('CHAT_MSG_WHISPER','off'..i,i)) end
+ c:SetSetting('enableBurstFilter',true)
+ assert(not chat('CHAT_MSG_WHISPER','one',5))
+ assert(not chat('CHAT_MSG_WHISPER','two',6))
+ assert(chat('CHAT_MSG_WHISPER','three',7))
+end)
+
+test('burst sweep preserves active senders, expires idle senders and respects cross-repeat priority',function()
+ local c,chat,env=setup(false,{enableRepeat=false})
+ for i=1,205 do assert(not chat('CHAT_MSG_SAY','hey',i,nil,'p'..i)) end
+ env.now=100.8
+ assert(not chat('CHAT_MSG_SAY','second',206,nil,'p1'))
+ assert(chat('CHAT_MSG_SAY','third',207,nil,'p1'))
+ env.now=132
+ assert(not chat('CHAT_MSG_SAY','fresh',208,nil,'p1'))
+ c.db.enableCrossRepeat=true
+ assert(not chat('CHAT_MSG_SAY','abcdef',209,nil,'p1'))
+ assert(chat('CHAT_MSG_SAY','abcdef',210,nil,'p1'))
+ assert(c.blockedHistory[1].reasonType=='crossRepeat')
+end)
+
+test('errors fail open, do not double count tabs and auto pause on five failures',function()
+ local c,chat,env,_,_,_,base=setup()
+ local saved,notes=base.utf8replace,{}
+ env.print=function(_,text) notes[#notes+1]=text end
+ base.utf8replace=function() error('test failure') end
+ for i=1,5 do
+  for n=1,2 do assert(not chat('CHAT_MSG_SAY','test',i)) end
+  assert(c:IsPaused()==(i==5))
+ end
+ assert(#notes==2 and notes[1]:find('test failure',1,true) and notes[2]:find('/ecf pause',1,true))
+ assert(c.sessionBlockedCount==0 and #c.blockedHistory==0)
+ base.utf8replace=saved
+ c:HandleSlashCommand('pause')
+ c:AddBlackWord('spam')
+ assert(chat('CHAT_MSG_SAY','spam',6) and not c:IsPaused())
+end)
+
+test('successful message and manual resume reset consecutive error streaks',function()
+ local c,chat,env,_,_,_,base=setup()
+ local saved,notices=base.utf8replace,0
+ env.print=function() notices=notices+1 end
+ local function fail() error('failed') end
+ for n=1,3 do
+  base.utf8replace=fail
+  for i=1,4 do assert(not chat('CHAT_MSG_SAY','test',n*10+i)) end
+  assert(not c:IsPaused() and notices==n)
+  if n==1 then
+   base.utf8replace=saved
+   assert(not chat('CHAT_MSG_SAY','normal',19))
+  else
+   c:SetPaused(true)
+   c:SetPaused(false)
+  end
+ end
 end)
 
 print(string.format('%d/%d passed',total-failures,total))
