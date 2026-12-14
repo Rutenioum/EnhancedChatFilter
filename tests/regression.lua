@@ -156,7 +156,7 @@ local function setup(modern, saved, noLibs, failRegistration, withUI, locale, re
  env.C_AddOns = {
   GetAddOnMetadata = function(_, field)
    if field == 'Title' then return 'EnhancedChatFilter Forever' end
-   if field == 'Version' then return '1.4.0' end
+   if field == 'Version' then return '1.4.1' end
   end,
  }
  env.C_CVar = {GetCVar = function(key)
@@ -227,7 +227,7 @@ local function setup(modern, saved, noLibs, failRegistration, withUI, locale, re
 end
 
 -- Core filter & persistence tests
-test('namespaced item API',function() local c=setup(true); local list=c:GetLootEntries('ITEMS'); assert(#list==2) end)
+test('namespaced item API',function() local c=setup(true,{lootItemFilterList={[71096]=true,[49655]=true}}); local list=c:GetLootEntries('ITEMS'); assert(#list==2) end)
 test('uncached loot passes',function() local _,chat=setup(); assert(not chat('CHAT_MSG_LOOT','|Hitem:123|h[item]|h',1)) end)
 test('achievement GUID and merge',function() local _,chat,_,timers,out=setup(); assert(chat('CHAT_MSG_ACHIEVEMENT','|Hachievement:123|h[ach]|h',1)); assert(#timers==1); timers[1](); assert(#out==1) end)
 test('first line zero filters and counts once',function() local c,chat=setup(); c.db.blackWordList.SPAM={}; assert(chat('CHAT_MSG_CHANNEL','spam',0)); assert(chat('CHAT_MSG_CHANNEL','spam',0)); assert(#c.blockedHistory==1) end)
@@ -258,7 +258,7 @@ test('quest report filter',function() local c,chat=setup(); c.db.addonQRF=true; 
 test('monster repeat and multiple windows',function() local c,chat=setup(); c.db.enableMSF=true; assert(not chat('CHAT_MSG_MONSTER_SAY','roar',1)); assert(not chat('CHAT_MSG_MONSTER_SAY','roar',1)); assert(chat('CHAT_MSG_MONSTER_SAY','roar',2)) end)
 test('system spell filter',function() local _,chat=setup(); assert(chat('CHAT_MSG_SYSTEM','ERR_LEARN_SPELL_STest',1)) end)
 test('explicit loot and currency filters',function() local c,chat=setup(); c.db.lootItemFilterList[123]=true; c.db.lootCurrencyFilterList[7]=true; assert(chat('CHAT_MSG_LOOT','|Hitem:123|h[item]|h',1)); assert(chat('CHAT_MSG_CURRENCY','|Hcurrency:7|h[cur]|h',2)) end)
-test('missing item info retains saved filter',function() local c,_,_,_,_,fire=setup(); fire('GET_ITEM_INFO_RECEIVED',71096,false); assert(c.db.lootItemFilterList[71096]) end)
+test('missing item info retains saved filter',function() local c,_,_,_,_,fire=setup(false,{lootItemFilterList={[71096]=true}}); fire('GET_ITEM_INFO_RECEIVED',71096,false); assert(c.db.lootItemFilterList[71096]) end)
 test('session total is independent of retained history and resets on reload',function()
  local c,chat=setup()
  c.db.blackWordList.SPAM={}
@@ -504,8 +504,8 @@ end)
 test('display name and SemVer version formatting', function()
  local c = setup()
  assert(c:GetDisplayName() == 'EnhancedChatFilter Forever')
- assert(c:GetVersion() == '1.4.0')
- assert(c:FormatVersion() == 'v1.4.0')
+ assert(c:GetVersion() == '1.4.1')
+ assert(c:FormatVersion() == 'v1.4.1')
 end)
 test('enUS acts as default fallback locale on English clients', function()
  local env = setmetatable({GetLocale = function() return 'enUS' end}, {__index = _G})
@@ -939,7 +939,7 @@ test('protect short messages, prices, punctuation, emoji and malformed bytes',fu
 end)
 
 test('deduplicate only byte-identical adjacent whole links',function()
- local c=setup()
+ local c=setup(false,{itemLinkThreshold=4})
  local link='|Hitem:12345:0:0:0:0|h[紫剑]|h'
  for _,s in ipairs({link,'|cffa335ee'..link..'|r','|cnITEM_EPIC_COLOR:'..link..'|r'}) do
   assert(c:TestMessage('出售 '..s..' '..s..'　'..s..' 100G').rewritten=='出售 '..s..' 100G')
@@ -1046,7 +1046,7 @@ test('1.3 migration and corrupt fields',function()
  assert(c.db.enableItemLinkFilter==true and c.db.itemLinkThreshold==6)
  assert(c:GetGeneralStats().manualPlayerCount==1 and c.db.manualBlockedPlayers.alice.added==5)
  local old=setup(false,{enableMergeRepeat=false,blackWordList={OLD={disabled=true}},ui=false,manualBlockedPlayers=7})
- assert(old.db.ui.scale==1 and old.db.itemLinkThreshold==4 and not old.db.enableMergeRepeat)
+ assert(old.db.ui.scale==1 and old.db.itemLinkThreshold==3 and not old.db.enableMergeRepeat)
  assert(old.db.blackWordList.OLD.disabled and not next(old.db.manualBlockedPlayers))
 end)
 
@@ -1132,9 +1132,9 @@ test('item counts before collapse, thresholds, marker priority and preview',func
  local c,chat=setup()
  c.db.enableRepeat=false
  local item='|cffa335ee|Hitem:123:0|h[Sword]|h|r'
- assert(not chat('CHAT_MSG_CHANNEL',item:rep(3),1))
- assert(chat('CHAT_MSG_CHANNEL',item:rep(4),2))
- assert(c.blockedHistory[1].reasonType=='itemLink' and c.blockedHistory[1].msg==item:rep(4))
+ assert(not chat('CHAT_MSG_CHANNEL',item:rep(2),1))
+ assert(chat('CHAT_MSG_CHANNEL',item:rep(3),2))
+ assert(c.blockedHistory[1].reasonType=='itemLink' and c.blockedHistory[1].msg==item:rep(3))
  assert(c:TestMessage(item:rep(5)).reason=='[物品链接过多(5)]')
  assert(c:TestMessage('{rt1}{rt2}'..item:rep(5)).reasonType=='symbol')
  assert(not c:TestMessage(('|Hspell:123|h[x]|h'):rep(6)).blocked)
@@ -1144,6 +1144,62 @@ test('item counts before collapse, thresholds, marker priority and preview',func
  assert(c.db.itemLinkThreshold==6 and not c:TestMessage(item:rep(5)).blocked)
  c:SetSetting('enableItemLinkFilter',false)
  assert(c:TestMessage(item:rep(6)).rewritten==item)
+end)
+
+test('new loot defaults, damaged settings and saved item filters',function()
+ local c=setup()
+ local entries,counts=c:GetLootEntries('ITEMS')
+ assert(not next(c.db.lootItemFilterList) and #entries==0 and counts.all==0)
+ local d=setup(false,{lootItemFilterList=false,itemLinkThreshold='bad',tradeLinkThreshold=0/0,enableTradeLinkFilter=1})
+ assert(not next(d.db.lootItemFilterList) and d.db.itemLinkThreshold==3)
+ assert(d.db.tradeLinkThreshold==3 and d.db.enableTradeLinkFilter)
+ local old=setup(false,{lootItemFilterList={[71096]=true},itemLinkThreshold=4,tradeLinkThreshold=7,enableTradeLinkFilter=false})
+ assert(old.db.lootItemFilterList[71096] and old.db.itemLinkThreshold==4)
+ assert(old.db.tradeLinkThreshold==6 and not old.db.enableTradeLinkFilter)
+end)
+
+test('profession links mixed counts, logs, preview and priority',function()
+ local c,chat=setup()
+ local recipe,book='|Henchant:1|h[A]|h','|Htrade:2|h[B]|h'
+ local msg=book..recipe:rep(2)
+ assert(c.db.enableTradeLinkFilter and c.db.tradeLinkThreshold==3)
+ assert(not chat('CHAT_MSG_CHANNEL',book..recipe,1))
+ assert(chat('CHAT_MSG_CHANNEL',msg,2))
+ local e=c.blockedHistory[1]
+ assert(e.reasonType=='tradeLink' and e.reason=='[专业/附魔链接过多(3)]' and c:InferReasonCategory(e)=='other')
+ assert(c:TestMessage(msg).reason==e.reason)
+ assert(c:TestMessage(recipe:rep(3)).reasonType=='tradeLink')
+ assert(c:TestMessage(msg..('|Hitem:3|h[C]|h'):rep(3)).reasonType=='itemLink')
+ assert(not c:TestMessage(book..recipe..('|Hspell:1|h[S]|h'):rep(6)).blocked)
+end)
+
+test('profession threshold bounds and switch',function()
+ local c,chat=setup()
+ local book='|Htrade:2|h[B]|h'
+ for i=1,6 do
+  c:SetSetting('tradeLinkThreshold',i)
+  assert(c:TestMessage(book:rep(i)).reasonType=='tradeLink')
+  if i>1 then assert(not c:TestMessage(book:rep(i-1)).blocked) end
+ end
+ c:SetSetting('tradeLinkThreshold',0)
+ assert(c.db.tradeLinkThreshold==1 and chat('CHAT_MSG_SAY',book,1))
+ c:SetSetting('tradeLinkThreshold',9)
+ assert(c.db.tradeLinkThreshold==6)
+ c:SetSetting('enableTradeLinkFilter',false)
+ assert(not c:TestMessage(book:rep(6)).blocked and not chat('CHAT_MSG_YELL',book:rep(6),2))
+end)
+
+test('profession channel and trusted exemptions and pause',function()
+ local c,chat=setup()
+ local msg=('|Henchant:1|h[A]|h'):rep(3)
+ c.db.enableRepeat=false
+ for i,e in ipairs({'CHANNEL','SAY','YELL','EMOTE','TEXT_EMOTE','WHISPER'}) do
+  assert(chat('CHAT_MSG_'..e,msg,i) and c.blockedHistory[1].reasonType=='tradeLink')
+ end
+ for i,e in ipairs({'PARTY','RAID','INSTANCE_CHAT'}) do assert(not chat('CHAT_MSG_'..e,msg,i+10)) end
+ for i,g in ipairs({'friend','guild','group'}) do assert(not chat('CHAT_MSG_CHANNEL',msg,i+20,'Player-'..g)) end
+ c:SetPaused(true)
+ assert(not chat('CHAT_MSG_CHANNEL',msg,40))
 end)
 
 test('item links by channel, relationship and pause',function()
@@ -1264,10 +1320,12 @@ end)
 test('stepper buttons honor item filter switch and scale reset',function()
  local c,_,env=setup()
  assert(c:ShowUI('general'))
- local link,scale,reset
+ local link,trade,scale,reset
  for _,w in ipairs(env.widgets) do
   if w.label and w.label:GetText()=='+' and w:GetWidth()==24 then
-   if w.parent:GetHeight()==30 then link=w end
+   if w.parent:GetHeight()==30 then
+    if not link then link=w else trade=w end
+   end
    if w.parent:GetHeight()==34 then scale=w end
   end
   if w.label and w.label:GetText()=='重置窗口' then reset=w end
@@ -1275,10 +1333,15 @@ test('stepper buttons honor item filter switch and scale reset',function()
  local function click(w) w:GetScript('OnClick')(w) end
  c:SetSetting('enableItemLinkFilter',false)
  click(link)
- assert(c.db.itemLinkThreshold==4)
+ assert(c.db.itemLinkThreshold==3)
+ click(trade)
+ assert(c.db.tradeLinkThreshold==4)
+ c:SetSetting('enableTradeLinkFilter',false)
+ click(trade)
+ assert(c.db.tradeLinkThreshold==4)
  c:SetSetting('enableItemLinkFilter',true)
  click(link)
- assert(c.db.itemLinkThreshold==5)
+ assert(c.db.itemLinkThreshold==4)
  click(scale)
  assert(c.db.ui.scale==1.05)
  click(reset)

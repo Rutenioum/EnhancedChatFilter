@@ -242,6 +242,28 @@ local function MatchesWord(v, k, filterString, msgLine)
 	return ok and match
 end
 
+local function CountTradeLinks(msg)
+	if type(msg) ~= "string" then return 0 end
+	local count = 0
+	if msg:find("|Henchant:", 1, true) then
+		local _, n = msg:gsub("|Henchant:", "")
+		count = count + n
+	end
+	if msg:find("|Htrade:", 1, true) then
+		local _, n = msg:gsub("|Htrade:", "")
+		count = count + n
+	end
+	return count
+end
+
+local function TradeLinkReason(msg)
+	if not C.db.enableTradeLinkFilter then return end
+	local count = CountTradeLinks(msg)
+	if count >= C.db.tradeLinkThreshold then
+		return format(L["ReasonTooManyTradeLinks"], count)
+	end
+end
+
 local function CountItemLinks(msg)
 	if type(msg) ~= "string" or not msg:find("|Hitem:", 1, true) then return 0 end
 	local _, count = msg:gsub("|Hitem:", "")
@@ -306,6 +328,8 @@ local function ECFfilter(event,msg,player,flags,isExempt,isTrusted,guid,channelI
 	if Event <= 3 and not isTrusted then
 		local reason = ItemLinkReason(msg)
 		if reason then return msgLine, reason, "itemLink" end
+		reason = TradeLinkReason(msg)
+		if reason then return msgLine, reason, "tradeLink" end
 	end
 	if learn then
 		local blocked, score = B.Learner:ShouldBlock(guid, player, now)
@@ -551,6 +575,8 @@ function B:EvaluateMessagePreview(msg)
 	end
 	local reason = ItemLinkReason(msg)
 	if reason then return true, reason, "itemLink" end
+	reason = TradeLinkReason(msg)
+	if reason then return true, reason, "tradeLink" end
 	if db.enableAggressive and (msg:find("|Hjournal") or msg:find("|HclubTicket")) then
 		return true, L["ReasonJournalClubLink"], "aggressive"
 	end

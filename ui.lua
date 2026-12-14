@@ -753,7 +753,7 @@ local function BuildGeneralPage(parent)
 		end
 		steppers[#steppers+1] = function()
 			local value = C:GetSetting(item.key)
-			local disabled = item.key == "itemLinkThreshold" and not C.db.enableItemLinkFilter
+			local disabled = item.depends and not C.db[item.depends]
 			label:SetText(format(item.fmt, floor(value * item.factor + 0.5)))
 			label:SetAlpha(disabled and 0.4 or 1)
 			down:SetDisabledState(disabled or value <= item.low)
@@ -808,7 +808,9 @@ local function BuildGeneralPage(parent)
 		{key = "enableLanguage", title = L["BlockOtherLanguages"], subtitle = L["SubOtherLanguages"], tooltip = L["BlockOtherLanguagesTooltip"]},
 		{key = "enableSymbolFilter", title = L["Symbols"], subtitle = L["SymbolHint"], tooltip = L["SymbolHint"]},
 		{key = "enableItemLinkFilter", title = L["ItemLinks"], subtitle = L["ItemLinksHint"], tooltip = L["ItemLinksTooltip"]},
-		{key = "itemLinkThreshold", title = L["LinkThreshold"], height = 30, step = 1, low = 2, high = 6, fmt = L["LinksFmt"], factor = 1},
+		{key = "itemLinkThreshold", depends = "enableItemLinkFilter", title = L["LinkThreshold"], height = 30, step = 1, low = 2, high = 6, fmt = L["LinksFmt"], factor = 1},
+		{key = "enableTradeLinkFilter", title = L["TradeLinks"], subtitle = L["TradeLinksHint"], tooltip = L["TradeLinksTooltip"]},
+		{key = "tradeLinkThreshold", depends = "enableTradeLinkFilter", title = L["LinkThreshold"], height = 30, step = 1, low = 1, high = 6, fmt = L["LinksFmt"], factor = 1},
 		{key = "enableAggressive", title = L["Aggressive"], subtitle = L["SubAggressive"], tooltip = L["AggressiveTooltip"], dangerTag = L["HighFalsePositiveTag"]},
 	})
 

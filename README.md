@@ -1,6 +1,6 @@
 # EnhancedChatFilter Forever
 
-Version: `1.4.0` (SemVer) · Author: `Rutenioum` · License: `All Rights Reserved` · Game: World of Warcraft Forever (`Interface 16001`) · Locales: `enUS` / `zhCN` / `zhTW`
+Version: `1.4.1` (SemVer) · Author: `Rutenioum` · License: `All Rights Reserved` · Game: World of Warcraft Forever (`Interface 16001`) · Locales: `enUS` / `zhCN` / `zhTW`
 
 Modern standalone chat, keyword, anti-spam, and loot filter for World of Warcraft Forever, with zero AceGUI/AceConfig dependency.
 
@@ -24,7 +24,7 @@ Modern standalone chat, keyword, anti-spam, and loot filter for World of Warcraf
 
 ---
 
-## v1.4.0 使用说明 / Quick guide
+## v1.4.1 使用说明 / Quick guide
 
 - **自动学习**。输入 `/ecf learn` 查看评分和剩余拦截时间。默认静默开启第 4 档「刷屏者」，达到 2 分拦截。档位越低越严格，五档阈值依次为 0.02、0.30、1、2、3.30。仅分析公共频道、说、喊、表情和私聊中的陌生人，好友、公会和队友豁免。学习数据按玩家保存频道、消息哈希、时间及行为统计，最多观察 500 人、同时学习 300 人、每人 20 种消息、保留 500 个评分。加入学习白名单会清除该玩家的学习记录，其他过滤规则仍生效。清空学习数据保留白名单。
 - **Auto-learning** runs silently at level 4 (Spammer) by default. Open `/ecf learn` to review scores and remaining block times. Lower levels are stricter. Levels 1–5 block at 0.02, 0.30, 1, 2 and 3.30 points. Learning covers strangers in public channels, say, yell, emotes and whispers. Friends, guildmates and group members are exempt. Samples store channel, message hash, timing and activity statistics per player. Whitelisting removes that player's learning history. Other filters still apply. Resetting data keeps the whitelist.
@@ -37,12 +37,16 @@ Modern standalone chat, keyword, anti-spam, and loot filter for World of Warcraf
 **Rapid message bursts** is enabled by default. It blocks the third and subsequent messages from the same stranger in a rolling one-second window, even when the text varies. The existing duplicate filter retains its own 0.6-second public channel rule. The update also handles split character names on Forever, adds target and focus menu entries, and normalizes fullwidth lowercase and selected Cyrillic and Greek lookalikes. A chat filter error lets the message through. After five consecutive errors, use `/ecf pause` to resume filtering.
 
 - **屏蔽玩家**。在聊天框、频道成员列表或玩家头像上右键选择「加入 ECF 屏蔽名单」，也可输入 `/ecf block 名 姓`。名单可搜索、移除和清空。手动屏蔽优先于关系豁免与频道矩阵，覆盖插件已监听的聊天频道，并自动拒绝对方的组队邀请。消息计入拦截日志，自动违规分保持独立。暂停过滤时一并暂停。若客户端没有右键菜单接口，请使用命令或管理页。
-- **物品链接过多过滤**。在「常规过滤 → 聊天净化」调整阈值，范围 2–6 件，默认开启且阈值为 4。公共频道、说话、喊话、表情和密语按原消息中的物品链接数量判定，同一件物品重复粘贴也计数。好友、公会成员和当前队友豁免。小队、团队和副本频道可正常发送装备清单。
+- **专业与附魔链接过滤**。默认开启。陌生人单条消息中的配方和专业技能书链接合计达到 3 个时拦截，重复链接也计入，普通法术链接不计。可在「常规过滤 → 聊天净化」独立调整阈值（1–6）。适用频道和豁免与物品链接过滤相同。
+- **拾取过滤**。新存档的物品列表默认为空。升级保留已有拾取列表和物品链接阈值。
+- **Profession links**. Enabled by default. A stranger's message is blocked at 3 recipe or profession links combined (adjustable from 1 to 6). Repeated links count. Ordinary spell links are ignored. The same channels and exemptions apply as for item links. New profiles start with an empty loot item list. Upgrades preserve saved lists and item link thresholds.
+
+- **物品链接过多过滤**。在「常规过滤 → 聊天净化」调整阈值，范围 2–6 件，默认开启且阈值为 3。公共频道、说话、喊话、表情和密语按原消息中的物品链接数量判定，同一件物品重复粘贴也计数。好友、公会成员和当前队友豁免。小队、团队和副本频道可正常发送装备清单。
 - **窗口设置**。拖动标题栏保存位置。在「常规过滤 → 界面设置」以 5% 为步长调节 80%–125% 缩放。「重置窗口」恢复居中和 100% 缩放。
 - **中文常用预设**。简体和繁体中文客户端可在「关键词管理」底部选择附魔代工、宝箱开锁或常见广告，合计 18 条。按组导入时跳过已存在的词，保留原有类型、计数和停用状态。未手动导入前不会启用预设。
 - **FAQ**。查看账号间复制关键词、输入字符限制、Lua 模式说明，以及作者署名与唯一官方发布渠道声明。
 
-Right-click a player or use `/ecf block First Last` to block their chat and group invitations. Manage the list with `/ecf players`. Manual blocks override relationship exemptions and respect pause. General settings include an item link limit (4 by default, adjustable from 2 to 6), window scaling (80%–125%) and a reset button. Drag the title bar to save the window position. Open `/ecf faq` for help.
+Right-click a player or use `/ecf block First Last` to block their chat and group invitations. Manage the list with `/ecf players`. Manual blocks override relationship exemptions and respect pause. General settings include an item link limit (3 by default, adjustable from 2 to 6), window scaling (80%–125%) and a reset button. Drag the title bar to save the window position. Open `/ecf faq` for help.
 
 **合并消息内重复内容** 默认开启，可在「常规过滤 → 防刷屏设置」关闭。公共频道、说话和喊话中，连续重复的短语或相同链接只显示一份。例如 `25H奥杜尔来奶萨来奶萨来奶萨` 显示为 `[简] 25H奥杜尔来奶萨`。纯数字、纯标点和短消息受到保护。可在关键词页的规则测试框预览。
 

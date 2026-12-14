@@ -21,7 +21,8 @@ local defaults = {
 	enableAutoLearn = true, autoLearnLevel = 4,
 	autoLearnWhitelist = {},
 	autoLearnDB = {pre = {}, plist = {}, scores = {}},
-	enableItemLinkFilter = true, itemLinkThreshold = 4,
+	enableItemLinkFilter = true, itemLinkThreshold = 3,
+	enableTradeLinkFilter = true, tradeLinkThreshold = 3,
 	ui = {scale = 1},
 	enableSymbolFilter = true,
 	enableSystemFilter = true, enableUIErrorsFilter = true, systemWordList = {},
@@ -52,7 +53,7 @@ local defaults = {
 	totalBlackWordsFiltered = 0, -- total blackWord filtered if keywords cleanup enabled, false if disabled
 	lesserBlackWordThreshold = 3, -- in lesserBlackWord
 	blackWordFilterGroup = false, -- blackWord enabled in group and raid
-	lootItemFilterList = {[71096] = true, [49655] = true}, -- item list, [id] = true
+	lootItemFilterList = {}, -- item list, [id] = true
 	lootCurrencyFilterList = {}, -- Currency list, [id] = true
 	lootQualityMin = 0, -- loot quality filter, 0..4 = poor..epic
 	advancedConfig = false, -- legacy saved key kept for compatibility
@@ -153,7 +154,12 @@ end
 
 local function LinkThreshold(value)
 	local n = tonumber(value)
-	return Finite(n) and max(2, min(6, floor(n))) or 4
+	return Finite(n) and max(2, min(6, floor(n))) or 3
+end
+
+local function TradeLinkThreshold(value)
+	local n = tonumber(value)
+	return Finite(n) and max(1, min(6, floor(n))) or 3
 end
 
 local function ValidPosition(p)
@@ -369,7 +375,7 @@ B:AddInitScript(function()
 		if C.db[k] == nil then C.db[k] = CopyDefaults(v) end
 	end
 	local db = C.db
-	for _, key in ipairs({"enableAutoLearn", "enableItemLinkFilter", "enableSymbolFilter", "enableSystemFilter", "enableUIErrorsFilter", "enableCrossRepeat", "enableMergeRepeat", "enableBurstFilter", "blackWordFilterGroup", "repeatFilterGroup"}) do
+	for _, key in ipairs({"enableAutoLearn", "enableItemLinkFilter", "enableTradeLinkFilter", "enableSymbolFilter", "enableSystemFilter", "enableUIErrorsFilter", "enableCrossRepeat", "enableMergeRepeat", "enableBurstFilter", "blackWordFilterGroup", "repeatFilterGroup"}) do
 		if type(db[key]) ~= "boolean" then db[key] = defaults[key] end
 	end
 	local function repair(target, template)
@@ -379,9 +385,10 @@ B:AddInitScript(function()
 		end
 	end
 	repair(db, {channelMatrix = defaults.channelMatrix, exemptions = defaults.exemptions,
-		systemWordList = {}, manualBlockedPlayers = {}, ui = {},
+		systemWordList = {}, manualBlockedPlayers = {}, lootItemFilterList = {}, ui = {},
 		autoLearnWhitelist = {}, autoLearnDB = defaults.autoLearnDB})
 	db.itemLinkThreshold = LinkThreshold(db.itemLinkThreshold)
+	db.tradeLinkThreshold = TradeLinkThreshold(db.tradeLinkThreshold)
 	db.ui.scale = WindowScale(db.ui.scale)
 	if not ValidPosition(db.ui.point) then db.ui.point = nil end
 	db.manualBlockedPlayers = CleanPlayers(db.manualBlockedPlayers)
@@ -486,6 +493,8 @@ function C:SetSetting(key, value)
 		self.db.autoLearnLevel = LearnLevel(value)
 	elseif key == "itemLinkThreshold" then
 		C.db.itemLinkThreshold = LinkThreshold(value)
+	elseif key == "tradeLinkThreshold" then
+		C.db.tradeLinkThreshold = TradeLinkThreshold(value)
 	elseif key == "uiScale" then
 		C.db.ui.scale = WindowScale(value)
 		if C.ApplyWindowLayout then C:ApplyWindowLayout() end
