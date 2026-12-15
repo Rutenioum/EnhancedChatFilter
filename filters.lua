@@ -219,20 +219,25 @@ for event, id in pairs(chatEvents) do
 end
 
 local crossCache, inserts, lastSweep = {}, 0, 0
-local function IsCrossRepeat(line)
+local function IsCrossRepeat(line, player)
 	if #line < 6 or line == "进组" then return false end
 	local now, window = GetTime(), C.db.crossRepeatWindow
 	-- Sweep in batches. A busy channel must not evict still-active messages.
 	if now - lastSweep >= 30 or inserts >= 200 then
-		for key, stamp in pairs(crossCache) do
-			if now - stamp >= window then crossCache[key] = nil end
+		for key, entry in pairs(crossCache) do
+			if now - entry.stamp >= window then crossCache[key] = nil end
 		end
 		lastSweep, inserts = now, 0
 	end
 	local previous = crossCache[line]
-	if not previous then inserts = inserts + 1 end
-	crossCache[line] = now
-	return previous and now - previous < window
+	if not previous or now - previous.stamp >= window then
+		if not previous then inserts = inserts + 1 end
+		crossCache[line] = {stamp = now, player = player}
+		return false
+	end
+	-- Slide the window without replacing the original sender.
+	previous.stamp = now
+	return previous.player ~= player
 end
 
 local function MatchesWord(v, k, filterString, msgLine)
@@ -384,7 +389,9 @@ local function ECFfilter(event,msg,player,flags,isExempt,isTrusted,guid,channelI
 		end
 	end
 
-	if db.enableCrossRepeat and not isExempt and (event == "CHAT_MSG_CHANNEL" or event == "CHAT_MSG_SAY" or event == "CHAT_MSG_YELL") and IsCrossRepeat(msgLine) then
+	if db.enableCrossRepeat and not isExempt and C:IsChannelRuleEnabled(group, "repeat")
+		and (event == "CHAT_MSG_CHANNEL" or event == "CHAT_MSG_SAY" or event == "CHAT_MSG_YELL")
+		and IsCrossRepeat(msgLine, player) then
 		return msgLine, L["ReasonCrossRepeat"], "crossRepeat"
 	end
 

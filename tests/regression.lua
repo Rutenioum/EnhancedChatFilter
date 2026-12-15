@@ -29,7 +29,7 @@ local function makeMockWidget(events, labels)
   function o:Show() self._shown = true end
   function o:Hide() self._shown = false end
   function o:IsShown() return self._shown end
-  function o:EnableMouse() end
+  function o:EnableMouse(value) self.mouseEnabled=value end
   function o:EnableMouseWheel() end
   function o:SetMovable() end
   function o:SetClampedToScreen() end
@@ -156,7 +156,7 @@ local function setup(modern, saved, noLibs, failRegistration, withUI, locale, re
  env.C_AddOns = {
   GetAddOnMetadata = function(_, field)
    if field == 'Title' then return 'EnhancedChatFilter Forever' end
-   if field == 'Version' then return '1.4.1' end
+   if field == 'Version' then return '1.4.2' end
   end,
  }
  env.C_CVar = {GetCVar = function(key)
@@ -504,8 +504,8 @@ end)
 test('display name and SemVer version formatting', function()
  local c = setup()
  assert(c:GetDisplayName() == 'EnhancedChatFilter Forever')
- assert(c:GetVersion() == '1.4.1')
- assert(c:FormatVersion() == 'v1.4.1')
+ assert(c:GetVersion() == '1.4.2')
+ assert(c:FormatVersion() == 'v1.4.2')
 end)
 test('enUS acts as default fallback locale on English clients', function()
  local env = setmetatable({GetLocale = function() return 'enUS' end}, {__index = _G})
@@ -757,6 +757,59 @@ test('public sticky dedup, short exemptions, normalization and expiry',function(
  assert(not chat('CHAT_MSG_SAY','abcdef',7,'Player-friend'))
  env.now=143
  assert(not chat('CHAT_MSG_CHANNEL','abcdef',8))
+end)
+
+test('same sender repeats use the personal repeat rule',function()
+ local c,chat=setup()
+ c.db.enableRepeat,c.db.enableCrossRepeat=true,true
+ assert(not chat('CHAT_MSG_SAY','abcdef',1))
+ assert(chat('CHAT_MSG_SAY','abcdef',2))
+ assert(c.blockedHistory[1].reasonType=='repeat')
+end)
+
+test('cross repeat keeps first sender until sliding window expires',function()
+ local c,chat,env=setup()
+ c.db.enableRepeat,c.db.enableBurstFilter,c.db.enableCrossRepeat=false,false,true
+ local function send(name,id)
+  return chat('CHAT_MSG_SAY',id==3 and 'a bcdef' or 'ABCDEF',id,'Player-'..name,name)
+ end
+ assert(not send('Alice',1))
+ env.now=114
+ assert(not send('Alice',2))
+ env.now=121
+ assert(send('Bob',3) and send('Chris',4))
+ assert(c.blockedHistory[1].reasonType=='crossRepeat' and c.blockedHistory[2].reasonType=='crossRepeat')
+ assert(not send('Alice',5))
+ env.now=136
+ assert(not send('Bob',6) and not send('Bob',7))
+ assert(send('Alice',8))
+end)
+
+test('cross repeat respects disabled channels for reads and writes',function()
+ local c,chat=setup()
+ c.db.enableRepeat,c.db.enableCrossRepeat=false,true
+ c.db.channelMatrix.say['repeat']=false
+ assert(not chat('CHAT_MSG_CHANNEL','abcdef',1,nil,'First'))
+ assert(not chat('CHAT_MSG_YELL','abcdef',2,nil,'Second'))
+ assert(not chat('CHAT_MSG_SAY','ghijkl',3,nil,'First'))
+ assert(not chat('CHAT_MSG_CHANNEL','ghijkl',4,nil,'Second'))
+ assert(chat('CHAT_MSG_CHANNEL','abcdef',5,nil,'Second'))
+end)
+
+test('cross repeat alone enables repeat matrix controls',function()
+ local c,_,env=setup()
+ c.db.enableRepeat,c.db.enableMergeRepeat,c.db.enableBurstFilter,c.db.enableCrossRepeat=false,false,false,true
+ assert(c:ShowUI('general'))
+ local boxes={}
+ for _,w in ipairs(env.widgets) do
+  if w._point and w._point[1]=='TOPLEFT' and w._point[2]==456 and w:GetWidth()==24 then
+   assert(w.mouseEnabled)
+   boxes[#boxes+1]=w
+  end
+ end
+ assert(#boxes==6)
+ c:SetSetting('enableCrossRepeat',false)
+ for _,box in ipairs(boxes) do assert(not box.mouseEnabled) end
 end)
 
 test('active cross-player keys survive cache sweeps',function()
@@ -1496,8 +1549,9 @@ test('burst sweep preserves active senders, expires idle senders and respects cr
  assert(chat('CHAT_MSG_SAY','third',207,nil,'p1'))
  env.now=132
  assert(not chat('CHAT_MSG_SAY','fresh',208,nil,'p1'))
+ assert(not chat('CHAT_MSG_SAY','second fresh',211,nil,'p1'))
  c.db.enableCrossRepeat=true
- assert(not chat('CHAT_MSG_SAY','abcdef',209,nil,'p1'))
+ assert(not chat('CHAT_MSG_SAY','abcdef',209,nil,'p2'))
  assert(chat('CHAT_MSG_SAY','abcdef',210,nil,'p1'))
  assert(c.blockedHistory[1].reasonType=='crossRepeat')
 end)

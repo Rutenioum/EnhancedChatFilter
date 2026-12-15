@@ -1,6 +1,6 @@
 # EnhancedChatFilter Forever
 
-Version: `1.4.1` (SemVer) · Author: `Rutenioum` · License: `All Rights Reserved` · Game: World of Warcraft Forever (`Interface 16001`) · Locales: `enUS` / `zhCN` / `zhTW`
+Version: `1.4.2` (SemVer) · Author: `Rutenioum` · License: `All Rights Reserved` · Game: World of Warcraft Forever (`Interface 16001`) · Locales: `enUS` / `zhCN` / `zhTW`
 
 Modern standalone chat, keyword, anti-spam, and loot filter for World of Warcraft Forever, with zero AceGUI/AceConfig dependency.
 
@@ -24,7 +24,10 @@ Modern standalone chat, keyword, anti-spam, and loot filter for World of Warcraf
 
 ---
 
-## v1.4.1 使用说明 / Quick guide
+## v1.4.2 使用说明 / Quick guide
+
+- **跨玩家去重**。在去重窗口内，其他玩家发送相同内容时触发跨玩家去重。首位玩家复读由「重复消息过滤」处理。可在频道矩阵的「重复」列按频道控制。
+- **Cross-player duplicates**. Within the active window, this rule blocks matching messages from other players. The regular repeat filter handles the original sender’s repeats. Use the Repeat column to configure channels.
 
 - **自动学习**。输入 `/ecf learn` 查看评分和剩余拦截时间。默认静默开启第 4 档「刷屏者」，达到 2 分拦截。档位越低越严格，五档阈值依次为 0.02、0.30、1、2、3.30。仅分析公共频道、说、喊、表情和私聊中的陌生人，好友、公会和队友豁免。学习数据按玩家保存频道、消息哈希、时间及行为统计，最多观察 500 人、同时学习 300 人、每人 20 种消息、保留 500 个评分。加入学习白名单会清除该玩家的学习记录，其他过滤规则仍生效。清空学习数据保留白名单。
 - **Auto-learning** runs silently at level 4 (Spammer) by default. Open `/ecf learn` to review scores and remaining block times. Lower levels are stricter. Levels 1–5 block at 0.02, 0.30, 1, 2 and 3.30 points. Learning covers strangers in public channels, say, yell, emotes and whispers. Friends, guildmates and group members are exempt. Samples store channel, message hash, timing and activity statistics per player. Whitelisting removes that player's learning history. Other filters still apply. Resetting data keeps the whitelist.

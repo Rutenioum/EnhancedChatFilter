@@ -863,7 +863,7 @@ local function BuildGeneralPage(parent)
 			box:SetWidth(24)
 			box:SetPoint("TOPLEFT", x+16, top)
 			cells[#cells+1] = function()
-				local enabled = rule ~= "repeat" or C.db.enableRepeat or C.db.enableMergeRepeat or C.db.enableBurstFilter
+				local enabled = rule ~= "repeat" or C.db.enableRepeat or C.db.enableCrossRepeat or C.db.enableMergeRepeat or C.db.enableBurstFilter
 				box:SetChecked(C:IsChannelRuleEnabled(group, rule))
 				box:EnableMouse(enabled)
 				box:SetAlpha(enabled and 1 or 0.35)
