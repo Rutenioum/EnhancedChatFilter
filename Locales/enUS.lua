@@ -58,8 +58,8 @@ L["AggressiveTooltip"] = "Block repeatedly flagged players or messages, Dungeon 
 
 L["RepeatOptions"] = "Anti-Spam"
 L["RepeatFilter"] = "Repeat Filter"
-L["SubRepeatFilter"] = "Compare the last 30 messages to block near-duplicates or rapid <0.6s public spam"
-L["RepeatFilterTooltips"] = "Compares the latest 30 checked messages to block similar posts from the same player with no fixed time expiry. Also blocks consecutive public-channel posts within 0.6s."
+L["SubRepeatFilter"] = "Filter similar messages within 60 seconds and rapid public posts."
+L["RepeatFilterTooltips"] = "Checks up to 5 recent messages per player. A match restarts the 60-second timer for that entry. Also blocks public posts less than 0.6 seconds apart from the same player."
 L["SubRepeatGroup"] = "Also run repeat detection in Party, Raid, and Instance chat"
 
 L["BlockStrangersInvite"] = "Stranger Group Invites"

@@ -81,13 +81,39 @@ local function SendMessage(event, msg)
 	end
 end
 
--- strDiff() calculates Levenshtein Distance, ranged from 0 to 1, while 0 is absolutely the same.
--- sA and sB must be tables of bytes or chars, not whole msg strings.
--- This function is not utf8 awared, currently not nessesary.
--- This function dosen't support empty string "".
+local function ReadCodepoint(text, pos)
+	local first = text:byte(pos)
+	if first < 128 then return first, 1 end
+	if first < 194 or first > 244 then return nil, 1 end
+	local size = first < 224 and 2 or first < 240 and 3 or 4
+	local code = first % (2 ^ (7 - size))
+	for i = 1, size - 1 do
+		local byte = text:byte(pos+i)
+		if not byte or byte < 128 or byte > 191 then return nil, 1 end
+		code = code * 64 + byte - 128
+	end
+	if (size == 3 and code < 2048) or (size == 4 and code < 65536)
+		or (code >= 0xD800 and code <= 0xDFFF) or code > 0x10FFFF then return nil, 1 end
+	return code, size
+end
+
+local function ToCodepoints(text)
+	local chars, pos = {}, 1
+	while pos <= #text do
+		local code, size = ReadCodepoint(text, pos)
+		chars[#chars+1] = code or text:byte(pos)
+		pos = pos + size
+	end
+	return chars
+end
+
+-- Normalized Levenshtein distance. Reject impossible matches before building rows.
 local last, this = {}, {}
-local function strDiff(sA, sB)
+local function strDiff(sA, sB, maxRatio)
 	local len_a, len_b = #sA, #sB
+	local longest = max(len_a, len_b)
+	if longest == 0 then return 0 end
+	if math.abs(len_a - len_b) > longest * maxRatio then return 1 end
 	local last, this = last, this
 	for j=0, len_b do last[j+1] = j end
 	for i=1, len_a do
@@ -97,7 +123,76 @@ local function strDiff(sA, sB)
 		end
 		last, this = this, last
 	end
-	return last[len_b+1]/max(len_a,len_b)
+	return last[len_b+1]/longest
+end
+
+local REPEAT_WINDOW, MAX_REPEAT_PER_PLAYER, MAX_REPEAT_PLAYERS = 60, 5, 300
+local repeatCache, repeatPlayers, lastRepeatSweep = {}, 0, 0
+
+local function SweepRepeatCache(now, needsSlot)
+	local oldest, oldestTime
+	for name, bucket in pairs(repeatCache) do
+		if now - bucket.lastTime > REPEAT_WINDOW then
+			repeatCache[name] = nil
+			repeatPlayers = repeatPlayers - 1
+		elseif not oldestTime or bucket.lastTime < oldestTime then
+			oldest, oldestTime = name, bucket.lastTime
+		end
+	end
+	if needsSlot and repeatPlayers >= MAX_REPEAT_PLAYERS then
+		repeatCache[oldest] = nil
+		repeatPlayers = repeatPlayers - 1
+	end
+	lastRepeatSweep = now
+end
+
+-- Entries stay in last-use order, including refreshed matches.
+local function RefreshRepeat(entries, index, now)
+	local entry = tremove(entries, index)
+	entry.time = now
+	entries[#entries+1] = entry
+	return true
+end
+
+local function IsPlayerRepeat(player, text, eventType)
+	local now = GetTime()
+	local needsSlot = not repeatCache[player]
+	local elapsed = now - lastRepeatSweep
+	if elapsed >= 30 or (repeatPlayers >= 200 and elapsed > 1)
+		or (needsSlot and repeatPlayers >= MAX_REPEAT_PLAYERS) then
+		SweepRepeatCache(now, needsSlot)
+	end
+	local bucket = repeatCache[player]
+	if not bucket then
+		bucket = {entries = {}}
+		repeatCache[player] = bucket
+		repeatPlayers = repeatPlayers + 1
+	end
+	bucket.lastTime = now
+	local entries = bucket.entries
+	while entries[1] and now - entries[1].time > REPEAT_WINDOW do
+		tremove(entries, 1)
+	end
+
+	-- Check every exact match before allocating any codepoint arrays.
+	for i = #entries, 1, -1 do
+		local entry = entries[i]
+		if (eventType == 3 and now - entry.time < 0.6) or entry.text == text then
+			return RefreshRepeat(entries, i, now)
+		end
+	end
+	local chars
+	for i = #entries, 1, -1 do
+		local entry = entries[i]
+		chars = chars or ToCodepoints(text)
+		entry.chars = entry.chars or ToCodepoints(entry.text)
+		if strDiff(entry.chars, chars, 0.1) <= 0.1 then
+			return RefreshRepeat(entries, i, now)
+		end
+	end
+	if #entries >= MAX_REPEAT_PER_PLAYER then tremove(entries, 1) end
+	entries[#entries+1] = {text=text, chars=chars, time=now}
+	return false
 end
 
 --------------- Filters ---------------
@@ -174,7 +269,6 @@ local availableLanguages = {
 }
 
 -- Chat Events
-local chatLines = {}
 local chatEvents = {["CHAT_MSG_WHISPER"] = 1, ["CHAT_MSG_SAY"] = 2, ["CHAT_MSG_YELL"] = 2, ["CHAT_MSG_EMOTE"] = 2, ["CHAT_MSG_TEXT_EMOTE"] = 2, ["CHAT_MSG_CHANNEL"] = 3, ["CHAT_MSG_PARTY"] = 4, ["CHAT_MSG_PARTY_LEADER"] = 4, ["CHAT_MSG_RAID"] = 4, ["CHAT_MSG_RAID_LEADER"] = 4, ["CHAT_MSG_RAID_WARNING"] = 4, ["CHAT_MSG_INSTANCE_CHAT"] = 4, ["CHAT_MSG_INSTANCE_CHAT_LEADER"] = 4, ["CHAT_MSG_DND"] = 5}
 
 local function IsRaidMarker(tag)
@@ -389,53 +483,29 @@ local function ECFfilter(event,msg,player,flags,isExempt,isTrusted,guid,channelI
 		end
 	end
 
-	if db.enableCrossRepeat and not isExempt and C:IsChannelRuleEnabled(group, "repeat")
-		and (event == "CHAT_MSG_CHANNEL" or event == "CHAT_MSG_SAY" or event == "CHAT_MSG_YELL")
-		and IsCrossRepeat(msgLine, player) then
-		return msgLine, L["ReasonCrossRepeat"], "crossRepeat"
-	end
-
-	if db.enableBurstFilter and Event <= 3 and not isTrusted and not isExempt
-		and C:IsChannelRuleEnabled(group, "repeat") and IsBurstSpam(player) then
-		return msgLine, L["ReasonBurstFilter"], "burst"
-	end
-
-	-- Repeat Filter
-	if db.enableRepeat and C:IsChannelRuleEnabled(group, "repeat") and not isExempt then
-		local msgtable = {player, {}, GetTime()}
-		for idx=1, #msgLine do msgtable[2][idx] = msgLine:byte(idx) end
-
-		local chatLines = chatLines
-		local chatLinesSize = #chatLines
-		chatLines[chatLinesSize+1] = msgtable -- chatLinesSize is now actual_size-1
-		for i=1, chatLinesSize do -- for every msg except the last
-			local line = chatLines[i]
-			-- if there is not much difference between msgs, filter it
-			-- if multiple msgs in 0.6s, filter it (channel & emote only)
-			if line[1] == msgtable[1] and ((Event == 3 and msgtable[3] - line[3] < 0.6) or strDiff(line[2],msgtable[2]) <= 0.1) then
-				tremove(chatLines, i)
-				return msgLine, L["ReasonRepeatFilter"], "repeat"
+	if isExempt or not C:IsChannelRuleEnabled(group, "repeat") then return end
+	local public = event == "CHAT_MSG_CHANNEL" or event == "CHAT_MSG_SAY" or event == "CHAT_MSG_YELL"
+	local dedupLine, collapsed = msgLine, nil
+	if public and db.enableMergeRepeat then
+		local changed, text = B:CollapseRepeatedSegments(msg)
+		if changed then
+			collapsed = text
+			if db.enableCrossRepeat or db.enableRepeat then
+				local _, normalized = NormalizeMessage(text)
+				dedupLine = normalized
 			end
 		end
-		if chatLinesSize >= 30 then tremove(chatLines, 1) end
 	end
-end
-
--- Keep byte offsets into the original text so the first copy retains its spacing.
-local function ReadCodepoint(text, pos)
-	local first = text:byte(pos)
-	if first < 128 then return first, 1 end
-	if first < 194 or first > 244 then return nil, 1 end
-	local size = first < 224 and 2 or first < 240 and 3 or 4
-	local code = first % (2 ^ (7 - size))
-	for i = 1, size - 1 do
-		local byte = text:byte(pos+i)
-		if not byte or byte < 128 or byte > 191 then return nil, 1 end
-		code = code * 64 + byte - 128
+	if public and db.enableCrossRepeat and IsCrossRepeat(dedupLine, player) then
+		return msgLine, L["ReasonCrossRepeat"], "crossRepeat"
 	end
-	if (size == 3 and code < 2048) or (size == 4 and code < 65536)
-		or (code >= 0xD800 and code <= 0xDFFF) or code > 0x10FFFF then return nil, 1 end
-	return code, size
+	if db.enableBurstFilter and Event <= 3 and not isTrusted and IsBurstSpam(player) then
+		return msgLine, L["ReasonBurstFilter"], "burst"
+	end
+	if db.enableRepeat and IsPlayerRepeat(player, dedupLine, Event) then
+		return msgLine, L["ReasonRepeatFilter"], "repeat"
+	end
+	return nil, nil, nil, nil, collapsed
 end
 
 -- Positive letter ranges keep digits, punctuation and pictographs out of the guard.
@@ -678,7 +748,7 @@ local function RunPreECFfilter(self, event, msg, ...)
 		local isTrusted = friend or guild or group
 		local ex = C.db.exemptions
 		local exempt = (ex.friends and friend) or (ex.guild and guild) or (ex.group and group)
-		local result, reason, reasonType, keys = ECFfilter(event,msg,player,flags,exempt,isTrusted,guid,channelIndex)
+		local result, reason, reasonType, keys, collapsed = ECFfilter(event,msg,player,flags,exempt,isTrusted,guid,channelIndex)
 		filterResult = result
 		if result then
 			if not isTrusted and reasonType ~= "autoLearn" then
@@ -686,12 +756,8 @@ local function RunPreECFfilter(self, event, msg, ...)
 				blockedMsgs[result] = blockedMsgs[result] + 1
 			end
 			RecordBlockedHistory(player, guid, msg, event, reason, reasonType, keys)
-		elseif C.db.enableMergeRepeat and not exempt and player ~= playerName and player ~= ""
-			and flags ~= "GM" and flags ~= "DEV"
-			and (event == "CHAT_MSG_CHANNEL" or event == "CHAT_MSG_SAY" or event == "CHAT_MSG_YELL")
-			and C:IsChannelRuleEnabled(EVENT_CHANNEL_GROUP[event], "repeat") then
-			local changed, text = B:CollapseRepeatedSegments(msg)
-			if changed then filterRewrittenMsg = L["MergeRepeatPrefix"] .. text end
+		elseif collapsed then
+			filterRewrittenMsg = L["MergeRepeatPrefix"] .. collapsed
 		end
 	else
 		-- Cached callbacks are not new attempts, even after a failed first pass.

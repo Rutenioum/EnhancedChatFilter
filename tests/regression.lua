@@ -156,7 +156,7 @@ local function setup(modern, saved, noLibs, failRegistration, withUI, locale, re
  env.C_AddOns = {
   GetAddOnMetadata = function(_, field)
    if field == 'Title' then return 'EnhancedChatFilter Forever' end
-   if field == 'Version' then return '1.4.2' end
+   if field == 'Version' then return '1.4.3' end
   end,
  }
  env.C_CVar = {GetCVar = function(key)
@@ -504,8 +504,8 @@ end)
 test('display name and SemVer version formatting', function()
  local c = setup()
  assert(c:GetDisplayName() == 'EnhancedChatFilter Forever')
- assert(c:GetVersion() == '1.4.2')
- assert(c:FormatVersion() == 'v1.4.2')
+ assert(c:GetVersion() == '1.4.3')
+ assert(c:FormatVersion() == 'v1.4.3')
 end)
 test('enUS acts as default fallback locale on English clients', function()
  local env = setmetatable({GetLocale = function() return 'enUS' end}, {__index = _G})
@@ -757,6 +757,88 @@ test('public sticky dedup, short exemptions, normalization and expiry',function(
  assert(not chat('CHAT_MSG_SAY','abcdef',7,'Player-friend'))
  env.now=143
  assert(not chat('CHAT_MSG_CHANNEL','abcdef',8))
+end)
+
+local function repeatSetup()
+ local c,chat,env,_,_,_,base=setup()
+ c.db.enableRepeat,c.db.enableBurstFilter,c.db.enableCrossRepeat=true,false,false
+ c.db.enableAutoLearn=false
+ return c,chat,env,base
+end
+
+test('personal repeat survives a busy channel and expires after 60 seconds',function()
+ local c,chat,env=repeatSetup()
+ assert(not chat('CHAT_MSG_SAY','group wanted',1))
+ for i=2,62 do assert(not chat('CHAT_MSG_SAY','offer'..i,i,nil,'P'..i)) end
+ env.now=160
+ assert(chat('CHAT_MSG_SAY','group wanted',63))
+ env.now=221
+ assert(not chat('CHAT_MSG_SAY','group wanted',64))
+end)
+
+test('personal repeat retains five recent entries and expires them independently',function()
+ local _,chat,env=repeatSetup()
+ for i=1,6 do assert(not chat('CHAT_MSG_SAY','word'..i,i)) end
+ assert(chat('CHAT_MSG_SAY','word2',7))
+ assert(not chat('CHAT_MSG_SAY','word1',8))
+ env.now=150
+ assert(chat('CHAT_MSG_SAY','word6',9))
+ env.now=161
+ assert(not chat('CHAT_MSG_SAY','word1',10))
+ assert(chat('CHAT_MSG_SAY','word6',11))
+end)
+
+test('personal repeat evicts the oldest sender at capacity',function()
+ local _,chat,env=repeatSetup()
+ for i=1,301 do
+  env.now=100+i/100
+  assert(not chat('CHAT_MSG_SAY','wanted',i,nil,'P'..i))
+ end
+ assert(chat('CHAT_MSG_SAY','wanted',302,nil,'P2'))
+ assert(not chat('CHAT_MSG_SAY','wanted',303,nil,'P1'))
+end)
+
+test('personal repeat compares Unicode characters and length bounds',function()
+ local _,chat=repeatSetup()
+ local function check(a,b,id,hit)
+  assert(not chat('CHAT_MSG_SAY',a,id,nil,'P'..id))
+  assert((not not chat('CHAT_MSG_SAY',b,id+1,nil,'P'..id))==hit,id)
+ end
+ check('甲乙丙丁戊己庚辛壬癸','甲乙丙丁戊己庚辛壬天',1,true)
+ check('甲乙丙丁戊己庚辛壬癸','甲乙丙丁戊己庚辛天地',3,false)
+ check('abcdefghi天','abcdefghi龙',5,true)
+ check('甲乙丙丁戊己庚辛ab','甲乙丙丁戊己庚辛cd',7,false)
+ check('abcdefghij','abcdefgh',9,false)
+ check('abcdefghij','abcdefghi',11,true)
+end)
+
+test('personal public throttle still blocks distinct messages under 0.6 seconds',function()
+ local _,chat,env=repeatSetup()
+ assert(not chat('CHAT_MSG_CHANNEL','first',1))
+ env.now=100.5
+ assert(chat('CHAT_MSG_CHANNEL','second',2))
+ env.now=101.2
+ assert(not chat('CHAT_MSG_CHANNEL','third',3))
+end)
+
+test('collapsed content drives both repeat rules with one merge per message',function()
+ for _,cross in ipairs({false,true}) do
+  local c,chat,env,b=repeatSetup()
+  c.db.enableRepeat,c.db.enableCrossRepeat=not cross,cross
+  local calls,orig=0,b.CollapseRepeatedSegments
+  function b:CollapseRepeatedSegments(msg)
+   calls=calls+1
+   return orig(self,msg)
+  end
+  local s='来奶萨'
+  local blocked,text=chat('CHAT_MSG_SAY',s:rep(3),1,nil,'Alpha')
+  assert(not blocked and text=='[|cff55ccf0简|r] '..s and calls==1)
+  for i=2,3 do
+   env.now=100+i
+   assert(chat('CHAT_MSG_SAY',s:rep(4-i),i,nil,cross and 'Beta' or 'Alpha'))
+   assert(c.blockedHistory[1].reasonType==(cross and 'crossRepeat' or 'repeat') and calls==i)
+  end
+ end
 end)
 
 test('same sender repeats use the personal repeat rule',function()

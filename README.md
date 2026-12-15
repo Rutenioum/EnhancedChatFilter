@@ -1,6 +1,6 @@
 # EnhancedChatFilter Forever
 
-Version: `1.4.2` (SemVer) · Author: `Rutenioum` · License: `All Rights Reserved` · Game: World of Warcraft Forever (`Interface 16001`) · Locales: `enUS` / `zhCN` / `zhTW`
+Version: `1.4.3` (SemVer) · Author: `Rutenioum` · License: `All Rights Reserved` · Game: World of Warcraft Forever (`Interface 16001`) · Locales: `enUS` / `zhCN` / `zhTW`
 
 Modern standalone chat, keyword, anti-spam, and loot filter for World of Warcraft Forever, with zero AceGUI/AceConfig dependency.
 
@@ -17,14 +17,17 @@ Modern standalone chat, keyword, anti-spam, and loot filter for World of Warcraf
 
 - **独立现代设置界面 / Standalone Modern UI**：暗黑简约独立窗口（`760×540`），左侧导航 + 右侧内容区，支持标题栏拖动、按 `ESC` 关闭，战斗中亦可安全打开。
 - **关键词过滤 / Keyword Management**：统一单条与批量录入（中英文逗号、分号、换行），支持普通词、次级关键词（可配阈值 2–5）与 Lua 模式（正则）、分类筛选、实时搜索、一键删除、独立导入导出弹窗，以及**内置实时规则测试框**。
-- **防刷屏与聊天净化 / Anti-Spam & Chat Cleanup**：重复消息过滤（比对最近 30 条发言 + 公共频道 0.6 秒连发拦截）、忙碌玩家、NPC 重复说话、陌生种族语言、成就合并、团队警报/任务通告与可选额外过滤器。
+- **防刷屏与聊天净化 / Anti-Spam & Chat Cleanup**：重复消息过滤（每人比对 60 秒内最近 5 条记录 + 公共频道 0.6 秒连发拦截）、忙碌玩家、NPC 重复说话、陌生种族语言、成就合并、团队警报/任务通告与可选额外过滤器。
 - **拾取过滤 / Loot Filter**：5 档品质直观选择；支持直接**拖放背包物品**、`Shift+点击` 物品/货币链接、粘贴链接或输入 ID，显示图标与原生悬停提示。
 - **实时拦截日志 / Live 500-Entry Log**：标题栏显示本次登录或重载界面以来的累计聊天拦截量。清空日志保留累计数。日志角标显示当前保留的记录数，可浏览最近 500 条被屏蔽记录（职业色、原因分类、搜索、悬停看全文），打开窗口自动实时刷新，支持单词直接停用、多词选择停用，关键词页可恢复。
 - **快捷入口 / Quick Access**：小地图盾牌图标左键切换设置窗口，支持收纳插件；聊天命令 `/ecf`（`/ecf kw`、`/ecf loot`、`/ecf log`）。
 
 ---
 
-## v1.4.2 使用说明 / Quick guide
+## v1.4.3 使用说明 / Quick guide
+
+- **重复消息过滤**。每位玩家独立保留 60 秒内最近 5 条记录，命中后刷新该条记录的计时。相似度按字符计算。开启消息合并后，单人和跨玩家去重都会比较精简后的内容，例如「来奶萨来奶萨」和「来奶萨」视为同一句。
+- **Repeat filter**. Checks up to 5 recent messages per player over 60 seconds. A match refreshes that entry’s timer. Similarity is measured by Unicode characters. With message merging enabled, both repeat filters compare the shortened text.
 
 - **跨玩家去重**。在去重窗口内，其他玩家发送相同内容时触发跨玩家去重。首位玩家复读由「重复消息过滤」处理。可在频道矩阵的「重复」列按频道控制。
 - **Cross-player duplicates**. Within the active window, this rule blocks matching messages from other players. The regular repeat filter handles the original sender’s repeats. Use the Repeat column to configure channels.

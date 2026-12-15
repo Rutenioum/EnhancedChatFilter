@@ -59,8 +59,8 @@ L["AggressiveTooltip"] = "拦截多次触发过滤的玩家或消息，以及地
 
 L["RepeatOptions"] = "防刷屏设置"
 L["RepeatFilter"] = "重复消息过滤"
-L["SubRepeatFilter"] = "对比最近 30 条发言，屏蔽同一玩家相似内容或 0.6 秒内连发"
-L["RepeatFilterTooltips"] = "对比最近 30 条进入重复检测的消息，屏蔽同一玩家内容相近的发言；没有固定时间上限，旧消息被后续消息挤出缓存后不再参与比较。公共频道中，同一玩家 0.6 秒内连续发言也会被屏蔽。"
+L["SubRepeatFilter"] = "过滤同一玩家 60 秒内的相似消息及公共频道快速连发"
+L["RepeatFilterTooltips"] = "每位玩家保留最近 5 条记录，命中后重新计时 60 秒。公共频道内，同一玩家间隔不足 0.6 秒的发言也会被拦截。"
 L["SubRepeatGroup"] = "同时对小队、团队与副本频道启用重复检测（可能漏掉重要提醒）"
 
 L["BlockStrangersInvite"] = "屏蔽陌生人组队邀请"

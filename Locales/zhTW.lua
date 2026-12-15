@@ -59,8 +59,8 @@ L["AggressiveTooltip"] = "攔截多次觸發過濾的玩家或訊息，以及地
 
 L["RepeatOptions"] = "防洗頻設定"
 L["RepeatFilter"] = "重覆訊息過濾"
-L["SubRepeatFilter"] = "比對最近 30 條發言，過濾同一玩家相似內容或 0.6 秒內連發"
-L["RepeatFilterTooltips"] = "比對最近 30 條進入重複偵測的訊息，過濾同一玩家內容相近的發言；沒有固定時間上限，舊訊息被後續訊息擠出快取後不再參與比較。公共頻道中，同一玩家 0.6 秒內連續發言也會被過濾。"
+L["SubRepeatFilter"] = "過濾同一玩家 60 秒內的相似訊息及公共頻道快速連發"
+L["RepeatFilterTooltips"] = "每位玩家保留最近 5 筆紀錄，命中後重新計時 60 秒。公共頻道內，同一玩家間隔不足 0.6 秒的發言也會被攔截。"
 L["SubRepeatGroup"] = "同時對小隊、團隊與副本頻道啟用重複偵測（可能漏掉重要提醒）"
 
 L["BlockStrangersInvite"] = "阻擋陌生人組隊邀請"
