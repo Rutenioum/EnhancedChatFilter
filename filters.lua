@@ -126,7 +126,7 @@ local function strDiff(sA, sB, maxRatio)
 	return last[len_b+1]/longest
 end
 
-local REPEAT_WINDOW, MAX_REPEAT_PER_PLAYER, MAX_REPEAT_PLAYERS = 60, 5, 300
+local REPEAT_WINDOW, MAX_REPEAT_PER_PLAYER, MAX_REPEAT_PLAYERS = 30, 5, 300
 local repeatCache, repeatPlayers, lastRepeatSweep = {}, 0, 0
 
 local function SweepRepeatCache(now, needsSlot)
@@ -146,14 +146,6 @@ local function SweepRepeatCache(now, needsSlot)
 	lastRepeatSweep = now
 end
 
--- Entries stay in last-use order, including refreshed matches.
-local function RefreshRepeat(entries, index, now)
-	local entry = tremove(entries, index)
-	entry.time = now
-	entries[#entries+1] = entry
-	return true
-end
-
 local function IsPlayerRepeat(player, text, eventType)
 	local now = GetTime()
 	local needsSlot = not repeatCache[player]
@@ -168,18 +160,18 @@ local function IsPlayerRepeat(player, text, eventType)
 		repeatCache[player] = bucket
 		repeatPlayers = repeatPlayers + 1
 	end
-	bucket.lastTime = now
 	local entries = bucket.entries
 	while entries[1] and now - entries[1].time > REPEAT_WINDOW do
 		tremove(entries, 1)
 	end
 
-	-- Check every exact match before allocating any codepoint arrays.
+	-- Rapid public posts share a separate timer. Only allowed messages start a cooldown.
+	if eventType == 3 and bucket.lastChannel and now - bucket.lastChannel < 0.6 then
+		bucket.lastChannel = now
+		return true
+	end
 	for i = #entries, 1, -1 do
-		local entry = entries[i]
-		if (eventType == 3 and now - entry.time < 0.6) or entry.text == text then
-			return RefreshRepeat(entries, i, now)
-		end
+		if entries[i].text == text then return true end
 	end
 	local chars
 	for i = #entries, 1, -1 do
@@ -187,11 +179,13 @@ local function IsPlayerRepeat(player, text, eventType)
 		chars = chars or ToCodepoints(text)
 		entry.chars = entry.chars or ToCodepoints(entry.text)
 		if strDiff(entry.chars, chars, 0.1) <= 0.1 then
-			return RefreshRepeat(entries, i, now)
+			return true
 		end
 	end
 	if #entries >= MAX_REPEAT_PER_PLAYER then tremove(entries, 1) end
 	entries[#entries+1] = {text=text, chars=chars, time=now}
+	bucket.lastTime = now
+	if eventType == 3 then bucket.lastChannel = now end
 	return false
 end
 

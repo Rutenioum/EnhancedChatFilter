@@ -766,32 +766,43 @@ local function repeatSetup()
  return c,chat,env,base
 end
 
-test('personal repeat survives a busy channel and expires after 60 seconds',function()
- local c,chat,env=repeatSetup()
- assert(not chat('CHAT_MSG_SAY','group wanted',1))
- for i=2,62 do assert(not chat('CHAT_MSG_SAY','offer'..i,i,nil,'P'..i)) end
- env.now=160
- assert(chat('CHAT_MSG_SAY','group wanted',63))
- env.now=221
- assert(not chat('CHAT_MSG_SAY','group wanted',64))
+test('personal repeats use a fixed 30 second cooldown in busy channels',function()
+ local _,chat,env=repeatSetup()
+ local function post(t,msg)
+  env.now=t
+  return chat('CHAT_MSG_SAY',msg or 'group wanted',t)
+ end
+ assert(not post(100))
+ for i=1,60 do assert(not chat('CHAT_MSG_SAY','offer'..i,i,nil,'P'..i)) end
+ assert(post(120))
+ assert(post(130,'group wantedx'))
+ assert(not post(131))
+ assert(post(150))
+ assert(not post(162))
 end)
 
-test('personal repeat retains five recent entries and expires them independently',function()
+test('personal repeat retains five allowed messages with independent expiry',function()
  local _,chat,env=repeatSetup()
- for i=1,6 do assert(not chat('CHAT_MSG_SAY','word'..i,i)) end
- assert(chat('CHAT_MSG_SAY','word2',7))
+ for i=1,5 do
+  env.now=99+i
+  assert(not chat('CHAT_MSG_SAY','word'..i,i))
+ end
+ assert(chat('CHAT_MSG_SAY','word1',6))
+ assert(not chat('CHAT_MSG_SAY','word6',7))
  assert(not chat('CHAT_MSG_SAY','word1',8))
- env.now=150
- assert(chat('CHAT_MSG_SAY','word6',9))
- env.now=161
- assert(not chat('CHAT_MSG_SAY','word1',10))
- assert(chat('CHAT_MSG_SAY','word6',11))
+ env.now=133
+ assert(chat('CHAT_MSG_SAY','word4',9))
+ assert(not chat('CHAT_MSG_SAY','word3',10))
+ env.now=134
+ assert(not chat('CHAT_MSG_SAY','word4',11))
+ assert(chat('CHAT_MSG_SAY','word6',12))
 end)
 
 test('personal repeat evicts the oldest sender at capacity',function()
  local _,chat,env=repeatSetup()
  for i=1,301 do
   env.now=100+i/100
+  if i==301 then assert(chat('CHAT_MSG_SAY','wanted',401,nil,'P1')) end
   assert(not chat('CHAT_MSG_SAY','wanted',i,nil,'P'..i))
  end
  assert(chat('CHAT_MSG_SAY','wanted',302,nil,'P2'))
@@ -817,8 +828,19 @@ test('personal public throttle still blocks distinct messages under 0.6 seconds'
  assert(not chat('CHAT_MSG_CHANNEL','first',1))
  env.now=100.5
  assert(chat('CHAT_MSG_CHANNEL','second',2))
- env.now=101.2
- assert(not chat('CHAT_MSG_CHANNEL','third',3))
+ env.now=101
+ assert(chat('CHAT_MSG_CHANNEL','third',3))
+ env.now=101.7
+ assert(not chat('CHAT_MSG_CHANNEL','fourth',4))
+ env.now=130.1
+ assert(not chat('CHAT_MSG_CHANNEL','first',5))
+end)
+
+test('say does not start the public channel throttle',function()
+ local _,chat,env=repeatSetup()
+ assert(not chat('CHAT_MSG_SAY','first',1))
+ env.now=100.2
+ assert(not chat('CHAT_MSG_CHANNEL','second',2))
 end)
 
 test('collapsed content drives both repeat rules with one merge per message',function()
