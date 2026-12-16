@@ -289,10 +289,12 @@ B.ReadCodepoint, B.IsLetter = ReadCodepoint, IsLetter
 
 local function IsEmoteTag(tag)
 	if #tag > 18 or tag:match("^[Rr][Tt]%d+$") or tag:find("[%s%c|:/\\]") then return false end
-	local pos, count, letter = 1, 0, false
+	local pos, count, limit, letter = 1, 0, 12, false
 	while pos <= #tag do
 		local code, size = ReadCodepoint(tag, pos)
-		if not code or count >= 6 or code == 0x3000 or code == 0xA0 then return false end
+		if not code or code == 0x3000 or code == 0xA0 then return false end
+		if code > 127 then limit = 6 end
+		if count >= limit then return false end
 		if IsLetter(code) then letter = true end
 		pos, count = pos + size, count + 1
 	end

@@ -2071,7 +2071,7 @@ test('emote tags and textures count together with separate raid markers',functio
  assert(c:TestMessage('{rt1}{rt2}'..msg).reasonType=='symbol')
  assert(c:TestMessage(('|Ticon:12|t'):rep(3)).reasonType=='emoteTag')
  assert(c:TestMessage('{smile}{微笑}|Ticon:12|t').reasonType=='emoteTag')
- assert(not c:TestMessage('{123}{---}{a b}{abc:def}{a/b}{a\\b}{abcdefg}{微笑}{rt1}').blocked)
+ assert(not c:TestMessage('{123}{---}{a b}{abc:def}{a/b}{a\\b}{abcdefghijklm}{微笑}{rt1}').blocked)
  c:SetSetting('enableSymbolFilter',false)
  assert(not c:TestMessage(('|TInterface\\TargetingFrame\\UI-RaidTargetingIcon_2:0|t'):rep(3)).blocked)
  c:SetSetting('emoteTagThreshold',1)
@@ -2080,6 +2080,30 @@ test('emote tags and textures count together with separate raid markers',functio
  assert(c.db.emoteTagThreshold==6 and not c:TestMessage(msg).blocked)
  c:SetSetting('enableEmoteTagFilter',false)
  assert(not c:TestMessage(msg..msg).blocked)
+end)
+
+test('long English emotes match in preview and raw chat',function()
+ local c,chat=setup()
+ local names={'biglaugh','despise','dreamsmile','embarrass','excited','grimace','innocent',
+  'meditate','miserable','suprise','surprise','surrender','victory','volunteer','wronged'}
+ local missing={}
+ for i,name in ipairs(names) do
+  local msg='{微笑}{大笑}{'..name..'}'
+  if c:TestMessage(msg).reasonType~='emoteTag' or not chat('CHAT_MSG_CHANNEL',msg,i)
+   or c.blockedHistory[1].reasonType~='emoteTag' then missing[#missing+1]=name end
+ end
+ assert(#missing==0,table.concat(missing,', '))
+end)
+
+test('emote limits distinguish ASCII, mixed text and UTF-8 bytes',function()
+ local c=setup()
+ local function check(tag,expected)
+  local result=c:TestMessage('{微笑}{大笑}{'..tag..'}')
+  assert((result.reasonType=='emoteTag')==expected,tag)
+ end
+ for _,tag in ipairs({'abcdefg','abcdefghijkl','a12345678901','微笑微笑微笑','abcde笑','笑abcde'}) do check(tag,true) end
+ for _,tag in ipairs({'abcdefghijklm','abcdef笑','笑abcdef','微笑微笑微笑微','笑笑笑笑笑😀',
+  '123456789012','abc defgh','abcd:efgh','abcd/efgh','rt12345678','rt8'}) do check(tag,false) end
 end)
 
 test('emote scope and relationship exemptions',function()
