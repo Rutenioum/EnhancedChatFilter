@@ -46,7 +46,8 @@ local function makeMockWidget(events, labels)
   function o:SetTextInsets() end
   function o:SetTextColor() end
   function o:SetJustifyH() end
-  function o:SetWordWrap() end
+  function o:SetWordWrap(value) self.wrap=value end
+  function o:SetMaxLines(n) self.maxLines=n end
   function o:SetMultiLine() end
   function o:SetText(t) self._text = t or '' end
   function o:GetText() return self._text end
@@ -1951,7 +1952,7 @@ test('overview stats, log shortcut and language selection',function()
  clickWidget(env,'自动（简体中文）  ›')
  clickWidget(env,'English',220)
  assert(c.db.language=='enUS' and lang.label:GetText()=='English  ›' and notice:find('/reload',1,true))
- label('Language changed. Type /reload to refresh the interface.')
+ label('Language changed. Type /reload to apply.')
  clickWidget(env,'查看拦截日志 →')
 end)
 
@@ -2149,6 +2150,84 @@ test('emote tags preserve keyword text and pause skips filtering',function()
  assert(c:TestMessage('{微笑}').reasonType=='keyword')
  c:SetPaused(true)
  assert(not chat('CHAT_MSG_SAY','{a}{b}{c}',1))
+end)
+
+test('general cards reflow on measurement and keep channel jump aligned',function()
+ local c,_,env=setup(false,nil,false,false,true,'enUS')
+ assert(c:ShowUI('general'))
+ local marker,emotes,matrix
+ for _,label in ipairs(env.labels) do
+  if label:GetText()=='Raid marker filter' then marker=label.parent end
+  if label:GetText()=='Excessive emotes' then emotes=label.parent end
+  if label:GetText()=='Channel rules' then matrix=label.parent end
+ end
+ local content=matrix.parent
+ local scroll=content.parent
+ local h,top,y=content:GetHeight(),matrix._point[3],emotes._point[3]
+ assert(marker:GetHeight()==40 and marker.subFS.wrap and marker.subFS:GetWidth()==492)
+ assert(marker.titleFS.wrap==false)
+ marker.subFS.measuredHeight=26
+ c:OnConfigChanged()
+ assert(marker:GetHeight()==56 and emotes._point[3]==y-16)
+ assert(content:GetHeight()==h+16 and matrix._point[3]==top-16)
+ assert(c:ShowUI('keywords'))
+ clickWidget(env,'Channels →')
+ assert(scroll:GetVerticalScroll()==16-top)
+ marker.subFS.measuredHeight=12
+ c:OnConfigChanged()
+ assert(content:GetHeight()==h and matrix._point[3]==top and marker:GetHeight()==40)
+end)
+
+test('single line placeholders stay on fixed holders across locales',function()
+ for _,loc in ipairs({'enUS','zhCN','zhTW'}) do
+  local c,_,env=setup(false,nil,false,false,true,loc)
+  for _,tab in ipairs({'general','keywords','players','learn','system','loot','log','faq'}) do assert(c:ShowUI(tab)) end
+  for _,w in ipairs(env.widgets) do
+   if w.placeholder then assert(w.placeholder.wrap==false and w.placeholder.maxLines==1) end
+  end
+  local input=widget(env,nil,318)
+  local ph=input.placeholder
+  assert(ph.parent==input.parent.parent)
+  input:SetFocus()
+  input:GetScript('OnEditFocusGained')(input)
+  assert(not ph:IsShown())
+  input:ClearFocus()
+  input:GetScript('OnEditFocusLost')(input)
+  assert(ph:IsShown())
+ end
+end)
+
+test('English toolbar geometry and eight full keyword rows',function()
+ local c,_,env=setup(false,nil,false,false,true,'enUS')
+ for i=1,100 do c.db.blackWordList['TEST'..i]={lesser=true} end
+ assert(c:ShowUI('keywords'))
+ local function check(text,width)
+  local w=widget(env,text,width)
+  assert(w.label.wrap==false and w.label.maxLines==1,text)
+  return w
+ end
+ local last=check('Off(0)',52)
+ check('Lesser(100)',70)
+ check('All(100)',56)
+ check('Basic(0)',62)
+ check('Regex(0)',64)
+ local search=widget(env,nil,100)
+ local right=search:GetWidth()+check('Import/Exp',80):GetWidth()+check('Clear',48):GetWidth()+10
+ assert(last._point[2]+last:GetWidth()+right==554)
+ local n=0
+ for _,w in ipairs(env.widgets) do if w.editBtn and w:IsShown() then n=n+1 end end
+ assert(n==8)
+ assert(c:ShowUI('learn'))
+ check('Identified (0)',118)
+ check('Whitelist (0)',114)
+ assert(c:ShowUI('loot'))
+ check('Currency',72)
+ check('Currency(0)',104)
+ assert(c:ShowUI('log'))
+ check('Keyword(0)',98)
+ check('Repeat(0)',88)
+ local other=check('Other(0)',82)
+ assert(other._point[2]+other:GetWidth()==440)
 end)
 
 print(string.format('%d/%d passed',total-failures,total))

@@ -98,6 +98,18 @@ local function CreateLabel(parent, text, font, color)
 	return fs
 end
 
+local function SingleLine(label)
+	if label.SetWordWrap then label:SetWordWrap(false) end
+	if label.SetMaxLines then label:SetMaxLines(1) end
+end
+
+local function FitButtonLabel(label)
+	label:SetPoint("LEFT", 4, 0)
+	label:SetPoint("RIGHT", -4, 0)
+	label:SetJustifyH("CENTER")
+	SingleLine(label)
+end
+
 local function CreateButton(parent, text, width, height, variant, onClick)
 	local btn = _G.CreateFrame("Button", nil, parent)
 	btn:SetSize(width or 80, height or 26)
@@ -125,7 +137,7 @@ local function CreateButton(parent, text, width, height, variant, onClick)
 
 	SetFlatBackdrop(btn, bg, border)
 	local label = btn:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-	label:SetPoint("CENTER", 0, 0)
+	FitButtonLabel(label)
 	label:SetText(text or "")
 	label:SetTextColor(textColor[1], textColor[2], textColor[3], 1)
 	btn.label = label
@@ -169,7 +181,7 @@ local function CreatePill(parent, text, width, height, onClick)
 	SetFlatBackdrop(btn, COLORS.inputBg, COLORS.borderDim)
 
 	local label = btn:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-	label:SetPoint("CENTER", 0, 0)
+	FitButtonLabel(label)
 	label:SetText(text or "")
 	label:SetTextColor(COLORS.muted[1], COLORS.muted[2], COLORS.muted[3], 1)
 	btn.label = label
@@ -212,7 +224,8 @@ local function CreateInputBox(parent, width, height, placeholder, holder)
 	box:SetTextColor(COLORS.text[1], COLORS.text[2], COLORS.text[3], 1)
 	SetFlatBackdrop(holder or box, COLORS.inputBg, COLORS.border)
 
-	local ph = box:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+	local ph = (holder or box):CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+	SingleLine(ph)
 	ph:SetPoint("LEFT", 8, 0)
 	ph:SetPoint("RIGHT", -8, 0)
 	ph:SetJustifyH("LEFT")
@@ -335,10 +348,12 @@ local function CreateOptionRow(parent, title, subtitle, tooltip, opts, onToggle)
 	local titleFS = CreateLabel(row, titleText, "GameFontHighlight", COLORS.text)
 	titleFS:SetPoint("TOPLEFT", box, "TOPRIGHT", 10, 2)
 	titleFS:SetPoint("RIGHT", -10, 0)
+	SingleLine(titleFS)
 
 	local subFS = CreateLabel(row, subtitle or "", "GameFontHighlightSmall", COLORS.muted)
 	subFS:SetPoint("TOPLEFT", titleFS, "BOTTOMLEFT", 0, -2)
-	subFS:SetPoint("RIGHT", -10, 0)
+	subFS:SetWidth(492 - indent)
+	if subFS.SetWordWrap then subFS:SetWordWrap(true) end
 
 	row.box = box
 	row.check = check
@@ -794,6 +809,7 @@ local function BuildGeneralPage(parent)
 		languageHint = CreateLabel(row, L["SubLanguage"], "GameFontHighlightSmall", COLORS.muted)
 		languageHint:SetPoint("TOPLEFT", 12, -22)
 		languageHint:SetWidth(338)
+		SingleLine(languageHint)
 		languageButton = CreateButton(row, "", 166, 26, "default", function()
 			if not modal then
 				modal = CreateChoiceModal(page, function(code)
@@ -808,7 +824,7 @@ local function BuildGeneralPage(parent)
 		return row
 	end
 
-	local y = -62
+	local cards = {}
 	local rows = {}
 	local steppers = {}
 	local function CreateStepper(card, item)
@@ -842,15 +858,10 @@ local function BuildGeneralPage(parent)
 	end
 
 	local function AddSectionCard(title, items)
-		local cardHeight = 32
-		for _, item in ipairs(items) do
-			cardHeight = cardHeight + (item.height or 40)
-		end
-		cardHeight = cardHeight + 8
-
 		local card = _G.CreateFrame("Frame", nil, content)
-		card:SetPoint("TOPLEFT", 0, y)
-		card:SetSize(548, cardHeight)
+		card:SetWidth(548)
+		local sectionRows = {}
+		cards[#cards+1] = {frame=card, rows=sectionRows}
 		SetFlatBackdrop(card, COLORS.cardBg, COLORS.borderDim)
 
 		local header = CreateLabel(card, title, "GameFontNormal", COLORS.accent)
@@ -862,7 +873,6 @@ local function BuildGeneralPage(parent)
 		divider:SetHeight(1)
 		SetColorTex(divider, COLORS.borderDim)
 
-		local rowY = -32
 		for _, item in ipairs(items) do
 			local row
 			if item.key == "language" then
@@ -875,11 +885,8 @@ local function BuildGeneralPage(parent)
 				end)
 				rows[item.key] = row
 			end
-			row:SetPoint("TOPLEFT", 4, rowY)
-			row:SetPoint("TOPRIGHT", -4, rowY)
-			rowY = rowY - (item.height or 40)
+			sectionRows[#sectionRows+1] = {frame=row, height=item.height or 40}
 		end
-		y = y - cardHeight - 10
 	end
 
 	AddSectionCard(L["SectionChatClean"], {
@@ -907,10 +914,9 @@ local function BuildGeneralPage(parent)
 	local function Card(title, height)
 		local card = _G.CreateFrame("Frame", nil, content)
 		card:SetSize(548, height)
-		card:SetPoint("TOPLEFT", 0, y)
+		cards[#cards+1] = {frame=card, height=height}
 		SetFlatBackdrop(card, COLORS.cardBg, COLORS.borderDim)
 		CreateLabel(card, title, "GameFontNormal", COLORS.accent):SetPoint("TOPLEFT", 14, -12)
-		y = y - height - 10
 		return card
 	end
 
@@ -925,7 +931,7 @@ local function BuildGeneralPage(parent)
 		return button
 	end
 	local minus, plus = Step(-1, -108), Step(1, -12)
-	local matrixTop = -y
+	local matrixTop
 	local matrix = Card(L["Matrix"], 208)
 	function page:JumpToChannels()
 		sf:SetVerticalScroll(matrixTop)
@@ -954,7 +960,10 @@ local function BuildGeneralPage(parent)
 		end
 	end
 	local relations = Card(L["Exemptions"], 94)
-	CreateLabel(relations, L["ExemptionHint"], "GameFontHighlightSmall", COLORS.muted):SetPoint("TOPLEFT", 14, -34)
+	local exemptionHint = CreateLabel(relations, L["ExemptionHint"], "GameFontHighlightSmall", COLORS.muted)
+	exemptionHint:SetPoint("TOPLEFT", 14, -34)
+	exemptionHint:SetWidth(520)
+	SingleLine(exemptionHint)
 	for i, key in ipairs({"friends", "guild", "group"}) do
 		local box = CreateCompactCheckbox(relations, L["Ex_"..key], nil, function(value)
 			C.db.exemptions[key] = value
@@ -988,16 +997,45 @@ local function BuildGeneralPage(parent)
 		{key = "language", height = 46},
 	})
 
-	local totalHeight = -y
-	content:SetHeight(totalHeight)
-
-	local function UpdateScrollRange()
+	local totalHeight
+	local function LayoutCards()
+		local offset = 62
+		for _, card in ipairs(cards) do
+			local frame = card.frame
+			if frame == matrix then matrixTop = offset end
+			frame:ClearAllPoints()
+			frame:SetPoint("TOPLEFT", 0, -offset)
+			local height = card.height
+			if card.rows then
+				height = 32
+				for _, entry in ipairs(card.rows) do
+					local row = entry.frame
+					local sub = row.subFS
+					local measured = sub and sub.GetStringHeight and sub:GetStringHeight() or 0
+					local h = measured > 16 and max(entry.height, floor(measured + 30)) or entry.height
+					row:ClearAllPoints()
+					row:SetPoint("TOPLEFT", 4, -height)
+					row:SetPoint("TOPRIGHT", -4, -height)
+					row:SetHeight(h)
+					height = height + h
+				end
+				height = height + 8
+				frame:SetHeight(height)
+			end
+			offset = offset + height + 10
+		end
+		totalHeight = offset
+		content:SetHeight(totalHeight)
 		local viewH = sf:GetHeight()
 		if not viewH or viewH <= 0 then viewH = 462 end
 		local maxScroll = max(0, totalHeight - viewH)
 		scrollBar:SetMinMaxValues(0, maxScroll)
 		if maxScroll > 0 then scrollBar:Show() else scrollBar:Hide() end
+		local scroll = min(sf:GetVerticalScroll() or 0, maxScroll)
+		sf:SetVerticalScroll(scroll)
+		scrollBar:SetValue(scroll)
 	end
+	LayoutCards()
 
 	sf:SetScript("OnMouseWheel", function(self, delta)
 		local viewH = self:GetHeight()
@@ -1029,7 +1067,7 @@ local function BuildGeneralPage(parent)
 		minus:SetDisabledState(not C.db.enableCrossRepeat or n <= 5)
 		plus:SetDisabledState(not C.db.enableCrossRepeat or n >= 60)
 		C:OnBubbleChanged()
-		UpdateScrollRange()
+		LayoutCards()
 		RefreshHeaderAndSidebar()
 	end
 
@@ -1093,7 +1131,7 @@ local function BuildKeywordsPage(parent)
 	local addCard = _G.CreateFrame("Frame", nil, page)
 	addCard:SetPoint("TOPLEFT", 0, 0)
 	addCard:SetPoint("TOPRIGHT", 0, 0)
-	addCard:SetHeight(68)
+	addCard:SetHeight(74)
 	SetFlatBackdrop(addCard, COLORS.cardBg, COLORS.borderDim)
 
 	local kwInput = CreateInputBox(addCard, 314, 28, L["KeywordInputPlaceholder"])
@@ -1108,6 +1146,7 @@ local function BuildKeywordsPage(parent)
 	lesserCheck:SetPoint("LEFT", regexCheck, "RIGHT", 6, 0)
 
 	local statusLabel = CreateLabel(addCard, L["KeywordAddDefaultHint"], "GameFontHighlightSmall", COLORS.muted)
+	SingleLine(statusLabel)
 	statusLabel:SetPoint("BOTTOMLEFT", 12, 8)
 	statusLabel:SetPoint("BOTTOMRIGHT", -12, 8)
 
@@ -1191,17 +1230,17 @@ local function BuildKeywordsPage(parent)
 
 	-- 2. Filter & Action Bar
 	local bar = _G.CreateFrame("Frame", nil, page)
-	bar:SetPoint("TOPLEFT", 0, -76)
-	bar:SetPoint("TOPRIGHT", 0, -76)
+	bar:SetPoint("TOPLEFT", 0, -82)
+	bar:SetPoint("TOPRIGHT", 0, -82)
 	bar:SetHeight(28)
 
 	local pills = {}
 	local pillDefs = {
-		{key = "all", width = 50},
-		{key = "normal", width = 58},
-		{key = "lesser", width = 64},
-		{key = "regex", width = 60},
-		{key = "disabled", width = 56},
+		{key = "all", width = 56},
+		{key = "normal", width = 62},
+		{key = "lesser", width = 70},
+		{key = "regex", width = 64},
+		{key = "disabled", width = 52},
 	}
 	local pillX = 0
 	for _, def in ipairs(pillDefs) do
@@ -1211,7 +1250,7 @@ local function BuildKeywordsPage(parent)
 		end)
 		p:SetPoint("LEFT", pillX, 0)
 		pills[def.key] = p
-		pillX = pillX + def.width + 4
+		pillX = pillX + def.width + 3
 	end
 
 	local clearBtn = CreateButton(bar, L["ClearUp"], 48, 26, "danger", function()
@@ -1228,13 +1267,13 @@ local function BuildKeywordsPage(parent)
 	end)
 	clearBtn:SetPoint("RIGHT", 0, 0)
 
-	local ioBtn = CreateButton(bar, L["ImportExportBtn"], 72, 26, "default", function()
+	local ioBtn = CreateButton(bar, L["ImportExportBtn"], 80, 26, "default", function()
 		ui.ioModal:OpenModal()
 	end)
-	ioBtn:SetPoint("RIGHT", clearBtn, "LEFT", -6, 0)
+	ioBtn:SetPoint("RIGHT", clearBtn, "LEFT", -5, 0)
 
-	local searchBox = CreateInputBox(bar, 118, 26, L["SearchKeywordsPlaceholder"])
-	searchBox:SetPoint("RIGHT", ioBtn, "LEFT", -6, 0)
+	local searchBox = CreateInputBox(bar, 100, 26, L["SearchKeywordsPlaceholder"])
+	searchBox:SetPoint("RIGHT", ioBtn, "LEFT", -5, 0)
 	searchBox._onChanged = function(_, text)
 		ui.kwSearch = text or ""
 		page:RefreshListOnly()
@@ -1243,7 +1282,7 @@ local function BuildKeywordsPage(parent)
 
 	-- 3. Virtualized Keyword List
 	local list = CreateVirtualList(
-		page, 562, 214, 26, L["NoKeywordsYet"],
+		page, 562, 208, 25, L["NoKeywordsYet"],
 		function(row)
 			row.wordFS = CreateLabel(row, "", "GameFontHighlight", COLORS.text)
 			row.toggle = CreateCompactCheckbox(row, "", nil, function(value)
@@ -1303,7 +1342,7 @@ local function BuildKeywordsPage(parent)
 			end
 		end
 	)
-	list.frame:SetPoint("TOPLEFT", 0, -112)
+	list.frame:SetPoint("TOPLEFT", 0, -118)
 
 	-- 4. Footer: Options + Rule Tester
 	local footer = _G.CreateFrame("Frame", nil, page)
@@ -1580,8 +1619,9 @@ local function BuildLearnPage(parent)
 	end
 	local summary = CreateLabel(panel, "", "GameFontHighlightSmall", COLORS.muted)
 	summary:SetPoint("BOTTOMLEFT", 14, 18)
-	summary:SetWidth(385)
-	local reset = CreateButton(panel, L["LearnReset"], 136, 26, "danger", function()
+	summary:SetWidth(406)
+	SingleLine(summary)
+	local reset = CreateButton(panel, L["LearnReset"], 116, 26, "danger", function()
 		ui.confirmModal:ShowConfirm(L["LearnReset"], L["LearnResetConfirm"], function() C:ClearAutoLearnData() end)
 	end)
 	reset:SetPoint("BOTTOMRIGHT", -14, 10)
@@ -1590,17 +1630,17 @@ local function BuildLearnPage(parent)
 	local toolbar = _G.CreateFrame("Frame", nil, page)
 	toolbar:SetPoint("TOPLEFT", 0, -136)
 	toolbar:SetSize(562, 30)
-	local identified = CreatePill(toolbar, "", 112, 26, function() white = false; page:Refresh() end)
+	local identified = CreatePill(toolbar, "", 118, 26, function() white = false; page:Refresh() end)
 	identified:SetPoint("LEFT", 0, 0)
-	local allowed = CreatePill(toolbar, "", 112, 26, function() white = true; page:Refresh() end)
-	allowed:SetPoint("LEFT", 118, 0)
-	local search = CreateInputBox(toolbar, 324, 26, L["LearnSearch"])
+	local allowed = CreatePill(toolbar, "", 114, 26, function() white = true; page:Refresh() end)
+	allowed:SetPoint("LEFT", 124, 0)
+	local search = CreateInputBox(toolbar, 316, 26, L["LearnSearch"])
 	search:SetPoint("RIGHT", 0, 0)
 	search._onChanged = function() page:Refresh() end
 	local edit = _G.CreateFrame("Frame", nil, toolbar)
-	edit:SetSize(324, 30)
+	edit:SetSize(316, 30)
 	edit:SetPoint("RIGHT", 0, 0)
-	local input = CreateInputBox(edit, 184, 26, L["LearnName"])
+	local input = CreateInputBox(edit, 176, 26, L["LearnName"])
 	input:SetPoint("LEFT", 0, 0)
 	local function Add()
 		local ok, err = C:AddAutoLearnWhitelist(input:GetText())
@@ -1609,7 +1649,7 @@ local function BuildLearnPage(parent)
 		input:UpdatePlaceholder()
 	end
 	input:SetScript("OnEnterPressed", Add)
-	CreateButton(edit, L["Add"], 62, 26, "primary", Add):SetPoint("LEFT", 190, 0)
+	CreateButton(edit, L["Add"], 62, 26, "primary", Add):SetPoint("LEFT", 182, 0)
 	local clear = CreateButton(edit, L["ClearUp"], 66, 26, "danger", function()
 		ui.confirmModal:ShowConfirm(L["ClearUp"], L["LearnClearConfirm"], function() C:ClearAutoLearnWhitelist() end)
 	end)
@@ -1813,6 +1853,8 @@ local function BuildSystemPage(parent)
 	end)
 	local status = CreateLabel(add, L["SystemHelp"], "GameFontHighlightSmall", COLORS.muted)
 	status:SetPoint("BOTTOMLEFT", 12, 10)
+	status:SetWidth(538)
+	SingleLine(status)
 	local function Submit(text)
 		status:SetText(format(L["SystemAdded"], C:AddSystemWords(text)))
 		page:Refresh()
@@ -1878,6 +1920,8 @@ local function BuildLootPage(parent)
 
 	local qSub = CreateLabel(qCard, L["LootQualityFilterTooltips"], "GameFontHighlightSmall", COLORS.muted)
 	qSub:SetPoint("LEFT", qTitle, "RIGHT", 10, 0)
+	qSub:SetPoint("RIGHT", -12, 0)
+	SingleLine(qSub)
 
 	local qualityBtns = {}
 	local qOpts = C:GetQualityOptions()
@@ -1899,13 +1943,13 @@ local function BuildLootPage(parent)
 	addCard:EnableMouse(true)
 	SetFlatBackdrop(addCard, COLORS.cardBg, COLORS.border)
 
-	local itemTypeBtn = CreatePill(addCard, _G.ITEMS or L["LootTypeItem"], 54, 28, function()
+	local itemTypeBtn = CreatePill(addCard, _G.ITEMS or L["LootTypeItem"], 56, 28, function()
 		ui.lootType = "ITEMS"
 		page:RefreshTypePills()
 	end)
 	itemTypeBtn:SetPoint("TOPLEFT", 12, -12)
 
-	local currTypeBtn = CreatePill(addCard, _G.CURRENCY or L["LootTypeCurrency"], 54, 28, function()
+	local currTypeBtn = CreatePill(addCard, _G.CURRENCY or L["LootTypeCurrency"], 72, 28, function()
 		ui.lootType = "CURRENCY"
 		page:RefreshTypePills()
 	end)
@@ -1919,6 +1963,7 @@ local function BuildLootPage(parent)
 	local lootStatus = CreateLabel(addCard, L["LootDropHint"], "GameFontHighlightSmall", COLORS.muted)
 	lootStatus:SetPoint("BOTTOMLEFT", 12, 10)
 	lootStatus:SetPoint("BOTTOMRIGHT", -12, 10)
+	SingleLine(lootStatus)
 
 	local function SetLootFeedback(msg, color)
 		lootStatus:SetTextColor(color[1], color[2], color[3], 1)
@@ -1986,8 +2031,8 @@ local function BuildLootPage(parent)
 	local lootPills = {}
 	local defs = {
 		{key = "all", width = 76},
-		{key = "ITEMS", width = 76},
-		{key = "CURRENCY", width = 76},
+		{key = "ITEMS", width = 84},
+		{key = "CURRENCY", width = 104},
 	}
 	local px = 0
 	for _, d in ipairs(defs) do
@@ -2099,10 +2144,10 @@ local function BuildLogPage(parent)
 
 	local pills = {}
 	local defs = {
-		{key = "all", label = L["FilterAll"], width = 84},
-		{key = "keyword", label = L["LogCatKeyword"], width = 92},
-		{key = "repeat", label = L["LogCatRepeat"], width = 82},
-		{key = "aggressive", label = L["LogCatAggressive"], width = 82},
+		{key = "all", label = L["FilterAll"], width = 72},
+		{key = "keyword", label = L["LogCatKeyword"], width = 98},
+		{key = "repeat", label = L["LogCatRepeat"], width = 88},
+		{key = "aggressive", label = L["LogCatAggressive"], width = 84},
 		{key = "other", label = L["LogCatOther"], width = 82},
 	}
 	local px = 0
@@ -2113,7 +2158,7 @@ local function BuildLogPage(parent)
 		end)
 		p:SetPoint("LEFT", px, 0)
 		pills[d.key] = p
-		px = px + d.width + 5
+		px = px + d.width + 4
 	end
 
 	local clearBtn = CreateButton(bar1, L["ClearHistory"], 76, 26, "danger", function()
@@ -2134,7 +2179,7 @@ local function BuildLogPage(parent)
 	bar2:SetPoint("TOPRIGHT", 0, -36)
 	bar2:SetHeight(28)
 
-	local searchBox = CreateInputBox(bar2, 290, 26, L["SearchLogPlaceholder"])
+	local searchBox = CreateInputBox(bar2, 260, 26, L["SearchLogPlaceholder"])
 	searchBox:SetPoint("LEFT", 0, 0)
 	searchBox._onChanged = function(_, text)
 		ui.logSearch = text or ""
@@ -2143,6 +2188,8 @@ local function BuildLogPage(parent)
 
 	local statusFS = CreateLabel(bar2, "", "GameFontHighlightSmall", COLORS.muted)
 	statusFS:SetPoint("RIGHT", 0, 0)
+	statusFS:SetWidth(292)
+	SingleLine(statusFS)
 	statusFS:SetJustifyH("RIGHT")
 
 	local customNotice
