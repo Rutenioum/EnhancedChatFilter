@@ -736,27 +736,11 @@ local function RecordBlockedHistory(player, guid, msg, event, reason, reasonType
 	end
 end
 
-local AUTO_REPLY_COOLDOWN = 60
-local autoReplyCooldowns, replyCount = {}, 0
-local function ReplyToBlockedWhisper(rawPlayer, target)
+local function ReplyToBlockedWhisper(target)
 	local text = C:GetBlockAutoReplyText()
 	if text == "" then return end
-	local key = C:NormalizePlayerName(rawPlayer)
 	local send = C_ChatInfo and C_ChatInfo.SendChatMessage or _G.SendChatMessage
-	if not key or not send then return end
-	local now = GetTime()
-	local previous = autoReplyCooldowns[key]
-	if previous and now - previous < AUTO_REPLY_COOLDOWN then return end
-	if not previous then replyCount = replyCount + 1 end
-	autoReplyCooldowns[key] = now
-	if replyCount > 200 then
-		for name, stamp in pairs(autoReplyCooldowns) do
-			if now - stamp >= AUTO_REPLY_COOLDOWN then
-				autoReplyCooldowns[name] = nil
-				replyCount = replyCount - 1
-			end
-		end
-	end
+	if not send then return end
 	send(text, "WHISPER", nil, target)
 end
 
@@ -769,12 +753,11 @@ local function RunPreECFfilter(self, event, msg, ...)
 		prevLineID, prevEvent, filterResult, filterRewrittenMsg = lineID, event, nil, nil
 
 		-- Match the original realm-qualified name before shortening it for the log.
-		local rawPlayer = player
 		local manual = player ~= "" and flags ~= "GM" and flags ~= "DEV" and C:IsPlayerManuallyBlocked(player)
 		player = Ambiguate(player, "none")
 		if manual and player ~= playerName then
 			if event == "CHAT_MSG_WHISPER" and C.db.enableBlockAutoReply == true then
-				pcall(ReplyToBlockedWhisper, rawPlayer, player)
+				pcall(ReplyToBlockedWhisper, player)
 			end
 			filterResult = true
 			RecordBlockedHistory(player, guid, msg, event, L["ReasonManualBlockedPlayer"], "manualPlayer")

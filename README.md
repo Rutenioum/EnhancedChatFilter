@@ -30,11 +30,11 @@ Modern standalone chat, keyword, anti-spam, and loot filter for World of Warcraf
 - **常规过滤**。首页显示已启用的过滤项数、关键词总数和日志入口。聊天净化将团队标记、表情和链接过滤集中排列。陌生人单条消息包含至少 3 个短表情标签或非团队标记贴图时，默认拦截，可调 2–6 个。好友、公会成员及队友豁免。
 - **界面语言**。在「常规过滤 → 界面与入口」选择跟随客户端、简体中文、繁體中文或 English，输入 `/reload` 刷新全部界面。中文预设跟随插件语言。
 - **关键词编辑**。点击关键词旁的「编辑」修改文本、正则或次级属性。按 Enter 保存，Esc 取消。重命名保留停用状态，切换次级属性会重置命中次数。
-- **密语自动回复**。默认关闭。在「屏蔽玩家」填写回复内容并开启后，仅向手动屏蔽的玩家回复密语，每人 60 秒内最多一次。文本上限 180 字节，留空时保持静默。
+- **密语自动回复**。默认关闭。在「屏蔽玩家」填写回复内容并开启后，仅向手动屏蔽的玩家回复密语。文本上限 180 字节，留空时保持静默。
 
 **New in 1.5.0**. Installation and the first upgrade select city-only chat bubble hiding. Later choices are saved. General shows active filters, keyword count and a log shortcut. The emote filter counts short tags and non-raid textures together, with a default limit of 3 (adjustable from 2 to 6). Friends, guildmates and group members are exempt.
 
-Choose Auto, 简体中文, 繁體中文 or English under General, then type `/reload`. Edit keywords in place with Enter to save or Esc to cancel. Optional whisper replies are off by default. Set a message in Blocked Players to reply to manually blocked senders at most once per minute each. Replies are limited to 180 bytes. Leave the text empty to stay silent.
+Choose Auto, 简体中文, 繁體中文 or English under General, then type `/reload`. Edit keywords in place with Enter to save or Esc to cancel. Optional whisper replies are off by default. Set a message in Blocked Players to reply to whispers from manually blocked senders. Replies are limited to 180 bytes. Leave the text empty to stay silent.
 
 - **重复消息过滤**。每位玩家独立记录最近 5 条放行消息。相同或相似内容从放行起冷却 30 秒，拦截不延长冷却。相似度按字符计算。开启消息合并后，单人和跨玩家去重都会比较精简后的内容，例如「来奶萨来奶萨」和「来奶萨」视为同一句。
 - **Repeat filter**. Checks each player’s last 5 allowed messages. The 30-second cooldown starts when a message is allowed. Blocked repeats do not extend it. Similarity is measured by Unicode characters. With message merging enabled, both repeat filters compare the shortened text.

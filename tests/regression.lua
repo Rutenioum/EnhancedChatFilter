@@ -2009,7 +2009,7 @@ test('inline keyword editor supports conflict, Enter, Escape and delete',functio
  assert(not c.db.blackWordList.GAMMA and input:GetWidth()==314)
 end)
 
-test('whisper reply is opt-in, per sender, throttled and pause aware',function()
+test('whisper reply is opt-in, once per line and pause aware',function()
  local c,chat,env=setup()
  local sent={}
  env.C_ChatInfo=env.C_ChatInfo or {}
@@ -2030,13 +2030,11 @@ test('whisper reply is opt-in, per sender, throttled and pause aware',function()
  assert(#sent==0)
  assert(whisper(7) and whisper(7) and whisper(8,'Next-Far'))
  assert(#sent==2 and sent[1]=='Other' and sent[2]=='Next-Far')
- env.now=159
- assert(whisper(9) and #sent==2)
- env.now=160
- assert(whisper(10) and #sent==3)
+ assert(whisper(9) and #sent==3 and sent[3]=='Other')
+ assert(whisper(10) and #sent==4 and sent[4]=='Other')
+ assert(whisper(10) and #sent==4)
  c:SetPaused(true)
- env.now=225
- assert(not whisper(11) and #sent==3)
+ assert(not whisper(11) and #sent==4)
 end)
 
 test('reply UI cleans escapes, trims UTF-8 and tolerates API errors',function()
@@ -2055,7 +2053,6 @@ test('reply UI cleans escapes, trims UTF-8 and tolerates API errors',function()
  local n=0
  env.SendChatMessage=function() n=n+1; error('protected') end
  for i=1,6 do
-  env.now=i*61
   assert(chat('CHAT_MSG_WHISPER','hello',i))
  end
  assert(n==6 and not c:IsPaused() and c.sessionBlockedCount==6)
@@ -2141,7 +2138,7 @@ test('whisper reply excludes privileged senders and handles same-realm aliases',
  assert(#sent==0)
  assert(chat('CHAT_MSG_WHISPER','hi',3,nil,'Other-Realm'))
  assert(chat('CHAT_MSG_WHISPER','hi',4,nil,'Other'))
- assert(#sent==1 and sent[1]=='Other')
+ assert(#sent==2 and sent[1]=='Other' and sent[2]=='Other')
 end)
 
 test('emote tags preserve keyword text and pause skips filtering',function()
