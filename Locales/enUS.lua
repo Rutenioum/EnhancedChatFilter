@@ -1,5 +1,5 @@
 local _, ecf = ...
-local _, L = unpack(ecf)
+local L = ecf[1]:RegisterLocale("enUS")
 
 -- Default fallback locale (enUS / international clients)
 
@@ -319,3 +319,27 @@ L["LearnHours"] = "%dh"
 L["LearnMinutes"] = "%dm"
 L["LearnDuplicate"] = "Already whitelisted"
 L["ReasonAutoLearnFmt"] = "[Auto-learn(%.1f)]"
+
+L["SummaryEnabledFilters"] = "Active Filters: %d / %d"
+L["SummaryKeywords"] = "Keywords: %d"
+L["ViewBlockedLog"] = "View Log ->"
+L["Language"] = "Interface language"
+L["LanguageAuto"] = "Auto"
+L["LanguageAutoFmt"] = "Auto (%s)"
+L["SubLanguage"] = "Follow the client or choose a language."
+L["LanguageReloadHint"] = "Language changed. Type /reload to refresh the interface."
+L["Edit"] = "Edit"
+L["Save"] = "Save"
+L["KeywordNotFound"] = "Keyword no longer exists."
+L["KeywordDuplicate"] = "Keyword already exists: %s"
+L["KeywordEditing"] = "Editing: %s"
+L["KeywordUpdated"] = "Updated: %s"
+L["BlockAutoReplyEnable"] = "Auto-reply to whispers from blocked players"
+L["BlockAutoReplyHint"] = "Whispers only. At most once per player every 60 seconds. Leave blank to stay silent."
+L["BlockAutoReplyPlaceholder"] = "Example: I am unavailable."
+L["ReplySaved"] = "Reply saved"
+L["EmoteTags"] = "Excessive emotes"
+L["EmoteTagsHint"] = "Count short emote tags and inline textures, excluding raid markers."
+L["EmoteTagsTooltip"] = "Friends, guild and group members are exempt. Raid markers use a separate rule."
+L["EmoteCountFmt"] = "%d emotes"
+L["ReasonTooManyEmotes"] = "[Too many emotes (%d)]"

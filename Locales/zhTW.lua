@@ -1,8 +1,7 @@
 -- Contributor: EK
 local _, ecf = ...
-local _, L = unpack(ecf)
+local L = ecf[1]:RegisterLocale("zhTW")
 
-if GetLocale() ~= "zhTW" then return end
 
 -- Common
 L["Add"] = "新增"
@@ -320,3 +319,29 @@ L["LearnHours"] = "%d小時"
 L["LearnMinutes"] = "%d分鐘"
 L["LearnDuplicate"] = "已在白名單中"
 L["ReasonAutoLearnFmt"] = "[自動學習(%.1f)]"
+
+L["SummaryEnabledFilters"] = "已啟用過濾：%d / %d"
+L["SummaryKeywords"] = "關鍵詞：%d 條"
+L["ViewBlockedLog"] = "查看攔截日誌 →"
+L["Language"] = "介面語言"
+L["LanguageAuto"] = "自動"
+L["LanguageAutoFmt"] = "自動（%s）"
+L["SubLanguage"] = "跟隨用戶端或指定插件語言。"
+L["LanguageReloadHint"] = "語言已切換，輸入 /reload 重新載入介面後生效。"
+L["Edit"] = "編輯"
+L["Save"] = "儲存"
+L["KeywordNotFound"] = "關鍵詞已不存在。"
+L["KeywordDuplicate"] = "關鍵詞已存在：%s"
+L["KeywordEditing"] = "正在編輯：%s"
+L["KeywordUpdated"] = "已更新：%s"
+L["BlockAutoReplyEnable"] = "自動回覆已封鎖玩家的密語"
+L["BlockAutoReplyHint"] = "只回覆密語，每人 60 秒內最多一次。留空不回覆。"
+L["BlockAutoReplyPlaceholder"] = "例如：暫時無法回覆。"
+L["ReplySaved"] = "已儲存回覆內容"
+L["EmoteTags"] = "表情標籤過多過濾"
+L["EmoteTagsHint"] = "統計短表情標籤和貼圖，團隊標記單獨計算。"
+L["EmoteTagsTooltip"] = "好友、公會和隊友豁免。團隊標記使用獨立規則。"
+L["EmoteCountFmt"] = "%d 個"
+L["ReasonTooManyEmotes"] = "[表情過多(%d)]"
+
+ecf[1]:SelectLocale("auto")

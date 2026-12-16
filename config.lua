@@ -26,7 +26,10 @@ local defaults = {
 	ui = {scale = 1},
 	enableSymbolFilter = true,
 	enableSystemFilter = true, enableUIErrorsFilter = true, systemWordList = {},
-	bubbleMode = "off", enableCrossRepeat = false, crossRepeatWindow = 15,
+	bubbleMode = "city", bubbleCityMigrated = true, language = "auto",
+	enableBlockAutoReply = false, blockAutoReplyText = "",
+	enableEmoteTagFilter = true, emoteTagThreshold = 3,
+	enableCrossRepeat = false, crossRepeatWindow = 15,
 	exemptions = {friends = true, guild = false, group = false},
 	channelMatrix = {
 		channel = {keyword = true, ["repeat"] = true},
@@ -155,6 +158,36 @@ end
 local function LinkThreshold(value)
 	local n = tonumber(value)
 	return Finite(n) and max(2, min(6, floor(n))) or 3
+end
+
+local languageNames = {enUS="English", zhCN="简体中文", zhTW="繁體中文"}
+local function Language(value)
+	return languageNames[value] and value or "auto"
+end
+
+function C:GetLanguageChoices()
+	return {{"auto", L["LanguageAuto"]}, {"zhCN", languageNames.zhCN}, {"zhTW", languageNames.zhTW}, {"enUS", languageNames.enUS}}
+end
+
+function C:GetLanguageDisplayLabel(code)
+	if languageNames[code] then return languageNames[code] end
+	return format(L["LanguageAutoFmt"], languageNames[B:ResolveLocale("auto")])
+end
+
+local function SanitizeAutoReplyText(text)
+	if type(text) ~= "string" then return "" end
+	text = Trim(text:gsub("[%c|]", ""))
+	local pos = 1
+	while pos <= #text and pos <= 180 do
+		local code, size = B.ReadCodepoint(text, pos)
+		if not code or pos + size > 181 then break end
+		pos = pos + size
+	end
+	return Trim(text:sub(1, pos-1))
+end
+
+function C:GetBlockAutoReplyText()
+	return SanitizeAutoReplyText(self.db.blockAutoReplyText)
 end
 
 local function TradeLinkThreshold(value)
@@ -367,6 +400,7 @@ B:AddInitScript(function()
 		ecfDB = CopyDefaults(defaults)
 	end
 	C.db = ecfDB
+	local migrateBubble = C.db.bubbleCityMigrated ~= true
 	local migrate = type(C.db.channelMatrix) ~= "table"
 	for k in pairs(C.db) do
 		if defaults[k] == nil then C.db[k] = nil end -- remove old keys
@@ -375,7 +409,7 @@ B:AddInitScript(function()
 		if C.db[k] == nil then C.db[k] = CopyDefaults(v) end
 	end
 	local db = C.db
-	for _, key in ipairs({"enableAutoLearn", "enableItemLinkFilter", "enableTradeLinkFilter", "enableSymbolFilter", "enableSystemFilter", "enableUIErrorsFilter", "enableCrossRepeat", "enableMergeRepeat", "enableBurstFilter", "blackWordFilterGroup", "repeatFilterGroup"}) do
+	for _, key in ipairs({"enableBlockAutoReply", "enableEmoteTagFilter", "enableAutoLearn", "enableItemLinkFilter", "enableTradeLinkFilter", "enableSymbolFilter", "enableSystemFilter", "enableUIErrorsFilter", "enableCrossRepeat", "enableMergeRepeat", "enableBurstFilter", "blackWordFilterGroup", "repeatFilterGroup"}) do
 		if type(db[key]) ~= "boolean" then db[key] = defaults[key] end
 	end
 	local function repair(target, template)
@@ -403,7 +437,14 @@ B:AddInitScript(function()
 	for word, enabled in pairs(db.systemWordList) do
 		if type(word) ~= "string" or Trim(word) == "" or enabled ~= true then db.systemWordList[word] = nil end
 	end
-	if db.bubbleMode ~= "city" and db.bubbleMode ~= "all" then db.bubbleMode = "off" end
+	if migrateBubble or (db.bubbleMode ~= "off" and db.bubbleMode ~= "city" and db.bubbleMode ~= "all") then
+		db.bubbleMode = defaults.bubbleMode
+	end
+	db.bubbleCityMigrated = true
+	db.language = Language(db.language)
+	B:SelectLocale(db.language)
+	db.blockAutoReplyText = SanitizeAutoReplyText(db.blockAutoReplyText)
+	db.emoteTagThreshold = LinkThreshold(db.emoteTagThreshold)
 	db.crossRepeatWindow = max(5, min(60, floor(tonumber(db.crossRepeatWindow) or 15)))
 	-- Repair a corrupted minimap table without touching any other saved setting
 	local mm = C.db.minimap
@@ -491,6 +532,13 @@ function C:SetSetting(key, value)
 		RefreshKeywordCleanupFlag()
 	elseif key == "autoLearnLevel" then
 		self.db.autoLearnLevel = LearnLevel(value)
+	elseif key == "language" then
+		self.db.language = Language(value)
+		B:SelectLocale(self.db.language)
+	elseif key == "blockAutoReplyText" then
+		self.db.blockAutoReplyText = SanitizeAutoReplyText(value)
+	elseif key == "emoteTagThreshold" then
+		self.db.emoteTagThreshold = LinkThreshold(value)
 	elseif key == "itemLinkThreshold" then
 		C.db.itemLinkThreshold = LinkThreshold(value)
 	elseif key == "tradeLinkThreshold" then
@@ -524,7 +572,19 @@ function C:SetSetting(key, value)
 	end
 end
 
+local GENERAL_FILTER_KEYS = {
+	"enableDND", "enableSymbolFilter", "enableEmoteTagFilter",
+	"enableItemLinkFilter", "enableTradeLinkFilter",
+	"enableCFA", "enableAggressive", "enableMSF", "enableLanguage",
+	"enableRepeat", "enableCrossRepeat", "enableMergeRepeat", "enableBurstFilter",
+	"enableInvite", "enableCommunity", "addonRAF", "addonQRF",
+}
+
 function C:GetGeneralStats()
+	local enabled = 0
+	for _, key in ipairs(GENERAL_FILTER_KEYS) do
+		if self.db and self.db[key] then enabled = enabled + 1 end
+	end
 	local playerCount = 0
 	if self.db then for _ in pairs(self.db.manualBlockedPlayers) do playerCount = playerCount + 1 end end
 	local disabled = 0
@@ -538,6 +598,7 @@ function C:GetGeneralStats()
 		end
 	end
 	return {
+		enabledFilters = enabled, totalFilters = #GENERAL_FILTER_KEYS,
 		keywordCount = keywordCount,
 		enabledKeywordCount = keywordCount - disabled, disabledKeywordCount = disabled,
 		lesserCount = lesserCount,
@@ -549,6 +610,24 @@ function C:GetGeneralStats()
 end
 
 --------------- Keyword API ---------------
+function C:UpdateBlackWord(oldKey, word, isRegex, isLesser)
+	local list = self.db.blackWordList
+	local old = list[oldKey]
+	if not old then return false, L["KeywordNotFound"] end
+	word = Trim(word)
+	if CheckBlacklist(word, isRegex) or (isRegex and not pcall(string.find, "", word)) then
+		return false, format(L["IncludeAutofilteredWord"], word)
+	end
+	local key = isRegex and word or word:upper()
+	if key ~= oldKey and list[key] then return false, format(L["KeywordDuplicate"], key) end
+	local entry = {disabled=old.disabled, regex=isRegex or nil, lesser=isLesser or nil}
+	if (not not old.lesser) == (not not isLesser) then entry.count = old.count end
+	if key ~= oldKey then list[oldKey] = nil end
+	list[key] = entry
+	RefreshKeywordCleanupFlag()
+	return true, key
+end
+
 function C:AddBlackWord(word, isRegex, isLesser)
 	word = Trim(word)
 	if CheckBlacklist(word, isRegex) or (isRegex and not pcall(string.find, "", word)) then
@@ -591,13 +670,13 @@ function C:BatchAddBlackWords(text, isRegex, isLesser)
 end
 
 function C:IsChineseLocale()
-	local locale = GetLocale and GetLocale()
+	local locale = B.locale
 	return locale == "zhCN" or locale == "zhTW"
 end
 
 function C:GetKeywordPresets()
 	if not self:IsChineseLocale() then return {} end
-	local tw = GetLocale() == "zhTW"
+	local tw = B.locale == "zhTW"
 	return {
 		{id="enchant", title=L["PresetEnchant"], lesser=tw
 			and {"附魔","100治療","65法強","十字軍","啟示","恢復","洞察","灼熱"}

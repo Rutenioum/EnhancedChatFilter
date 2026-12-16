@@ -272,16 +272,45 @@ local function IsRaidMarker(tag)
 	return type(index) == "number" and index >= 1 and index <= 8
 end
 
+-- Positive letter ranges keep digits, punctuation and pictographs out of the guard.
+local function IsLetter(c)
+	return (c >= 65 and c <= 90) or (c >= 97 and c <= 122)
+		or (c >= 0xC0 and c <= 0x2AF and c ~= 0xD7 and c ~= 0xF7)
+		or (c >= 0x391 and c <= 0x3A9) or (c >= 0x3B1 and c <= 0x3C9)
+		or (c >= 0x400 and c <= 0x481) or (c >= 0x3041 and c <= 0x3096)
+		or (c >= 0x30A1 and c <= 0x30FA) or (c >= 0x3400 and c <= 0x4DBF)
+		or (c >= 0x4E00 and c <= 0x9FFF) or (c >= 0xAC00 and c <= 0xD7A3)
+		or (c >= 0xFF21 and c <= 0xFF3A) or (c >= 0xFF41 and c <= 0xFF5A)
+		or (c >= 0x20000 and c <= 0x2FA1F)
+end
+
+-- Share the same UTF-8 validation and letter ranges with the learner.
+B.ReadCodepoint, B.IsLetter = ReadCodepoint, IsLetter
+
+local function IsEmoteTag(tag)
+	if #tag > 18 or tag:match("^[Rr][Tt]%d+$") or tag:find("[%s%c|:/\\]") then return false end
+	local pos, count, letter = 1, 0, false
+	while pos <= #tag do
+		local code, size = ReadCodepoint(tag, pos)
+		if not code or count >= 6 or code == 0x3000 or code == 0xA0 then return false end
+		if IsLetter(code) then letter = true end
+		pos, count = pos + size, count + 1
+	end
+	return letter
+end
+
 local function NormalizeMessage(msg)
 	-- remove color/hypelink
 	local filterString = msg:gsub("|H.-|h(.-)|h","%1"):gsub("|A.-|a",""):gsub("|c%x%x%x%x%x%x%x%x",""):gsub("|cn[%w_]+:",""):gsub("|r","")
 	-- Count actual chat tags before punctuation and spaces are stripped.
-	local markers = 0
+	local markers, emotes = 0, 0
 	if filterString:find("{", 1, true) then
 		filterString = filterString:gsub("{([^{}]+)}", function(tag)
 			if IsRaidMarker(tag) then
 				markers = markers + 1
 				return ""
+			elseif IsEmoteTag(tag) then
+				emotes = emotes + 1
 			end
 		end)
 	end
@@ -289,13 +318,15 @@ local function NormalizeMessage(msg)
 		local textures
 		filterString, textures = filterString:gsub("|TInterface[\\/]TargetingFrame[\\/]UI%-RaidTargetingIcon_[1-8]:[^|]*|t", "")
 		markers = markers + textures
+		filterString, textures = filterString:gsub("|T[^|]+|t", "")
+		emotes = emotes + textures
 	end
 	filterString = B.utf8replace(filterString)
 	-- use upper to help repeatFilter, non-regex only
 	local msgLine = filterString:gsub(B.RegexCharList, ""):upper()
 	-- Keep a usable repeat key even when every byte was a symbol.
 	if msgLine == "" then msgLine = msg end
-	return filterString, msgLine, markers >= 2
+	return filterString, msgLine, markers >= 2, emotes
 end
 
 local EVENT_CHANNEL_GROUP = {}
@@ -402,7 +433,7 @@ local function ECFfilter(event,msg,player,flags,isExempt,isTrusted,guid,channelI
 	-- player == "" in local defense channel
 	if player == playerName or player == "" or flags == "GM" or flags == "DEV" then return end
 
-	local filterString, msgLine, tooManyMarkers = NormalizeMessage(msg)
+	local filterString, msgLine, tooManyMarkers, emoteCount = NormalizeMessage(msg)
 
 	local db = C.db
 	local learn = db.enableAutoLearn and Event <= 3 and not isTrusted and type(guid) == "string"
@@ -419,6 +450,9 @@ local function ECFfilter(event,msg,player,flags,isExempt,isTrusted,guid,channelI
 		return msgLine, L["ReasonTooManySymbols"], "symbol"
 	end
 	if Event <= 3 and not isTrusted then
+		if db.enableEmoteTagFilter and emoteCount >= db.emoteTagThreshold then
+			return msgLine, format(L["ReasonTooManyEmotes"], emoteCount), "emoteTag"
+		end
 		local reason = ItemLinkReason(msg)
 		if reason then return msgLine, reason, "itemLink" end
 		reason = TradeLinkReason(msg)
@@ -501,21 +535,6 @@ local function ECFfilter(event,msg,player,flags,isExempt,isTrusted,guid,channelI
 	end
 	return nil, nil, nil, nil, collapsed
 end
-
--- Positive letter ranges keep digits, punctuation and pictographs out of the guard.
-local function IsLetter(c)
-	return (c >= 65 and c <= 90) or (c >= 97 and c <= 122)
-		or (c >= 0xC0 and c <= 0x2AF and c ~= 0xD7 and c ~= 0xF7)
-		or (c >= 0x391 and c <= 0x3A9) or (c >= 0x3B1 and c <= 0x3C9)
-		or (c >= 0x400 and c <= 0x481) or (c >= 0x3041 and c <= 0x3096)
-		or (c >= 0x30A1 and c <= 0x30FA) or (c >= 0x3400 and c <= 0x4DBF)
-		or (c >= 0x4E00 and c <= 0x9FFF) or (c >= 0xAC00 and c <= 0xD7A3)
-		or (c >= 0xFF21 and c <= 0xFF3A) or (c >= 0xFF41 and c <= 0xFF5A)
-		or (c >= 0x20000 and c <= 0x2FA1F)
-end
-
--- Share the same UTF-8 validation and letter ranges with the learner.
-B.ReadCodepoint, B.IsLetter = ReadCodepoint, IsLetter
 
 local function SameWindow(chars, start, width)
 	for i = start, start + width - 1 do
@@ -638,11 +657,14 @@ end
 -- Read-only evaluation for the UI rule tester (no side effects on stats/history/repeat cache)
 function B:EvaluateMessagePreview(msg)
 	if not B:IsReadable(msg) or type(msg) ~= "string" or msg == "" then return false end
-	local filterString, msgLine, tooManyMarkers = NormalizeMessage(msg)
+	local filterString, msgLine, tooManyMarkers, emoteCount = NormalizeMessage(msg)
 	local db = C.db
 
 	if db.enableSymbolFilter and tooManyMarkers then
 		return true, L["ReasonTooManySymbols"], "symbol"
+	end
+	if db.enableEmoteTagFilter and emoteCount >= db.emoteTagThreshold then
+		return true, format(L["ReasonTooManyEmotes"], emoteCount), "emoteTag"
 	end
 	local reason = ItemLinkReason(msg)
 	if reason then return true, reason, "itemLink" end
@@ -712,6 +734,30 @@ local function RecordBlockedHistory(player, guid, msg, event, reason, reasonType
 	end
 end
 
+local AUTO_REPLY_COOLDOWN = 60
+local autoReplyCooldowns, replyCount = {}, 0
+local function ReplyToBlockedWhisper(rawPlayer, target)
+	local text = C:GetBlockAutoReplyText()
+	if text == "" then return end
+	local key = C:NormalizePlayerName(rawPlayer)
+	local send = C_ChatInfo and C_ChatInfo.SendChatMessage or _G.SendChatMessage
+	if not key or not send then return end
+	local now = GetTime()
+	local previous = autoReplyCooldowns[key]
+	if previous and now - previous < AUTO_REPLY_COOLDOWN then return end
+	if not previous then replyCount = replyCount + 1 end
+	autoReplyCooldowns[key] = now
+	if replyCount > 200 then
+		for name, stamp in pairs(autoReplyCooldowns) do
+			if now - stamp >= AUTO_REPLY_COOLDOWN then
+				autoReplyCooldowns[name] = nil
+				replyCount = replyCount - 1
+			end
+		end
+	end
+	send(text, "WHISPER", nil, target)
+end
+
 local prevLineID, prevEvent, filterResult, filterRewrittenMsg
 local function RunPreECFfilter(self, event, msg, ...)
 	local player, language, _, _, flags, _, channelIndex, _, _, lineID, guid = ...
@@ -721,9 +767,13 @@ local function RunPreECFfilter(self, event, msg, ...)
 		prevLineID, prevEvent, filterResult, filterRewrittenMsg = lineID, event, nil, nil
 
 		-- Match the original realm-qualified name before shortening it for the log.
+		local rawPlayer = player
 		local manual = player ~= "" and flags ~= "GM" and flags ~= "DEV" and C:IsPlayerManuallyBlocked(player)
 		player = Ambiguate(player, "none")
 		if manual and player ~= playerName then
+			if event == "CHAT_MSG_WHISPER" and C.db.enableBlockAutoReply == true then
+				pcall(ReplyToBlockedWhisper, rawPlayer, player)
+			end
 			filterResult = true
 			RecordBlockedHistory(player, guid, msg, event, L["ReasonManualBlockedPlayer"], "manualPlayer")
 			return true

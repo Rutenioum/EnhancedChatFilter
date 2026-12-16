@@ -582,7 +582,7 @@ local function CreateConfirmModal(parent)
 	return overlay
 end
 
-local function CreateImportExportModal(parent, onAfterImport)
+local function CreateImportExportModal(parent, onAfterTransfer)
 	local overlay = _G.CreateFrame("Frame", nil, parent)
 	overlay:SetAllPoints()
 	overlay:SetFrameLevel((parent:GetFrameLevel() or 1) + 18)
@@ -639,6 +639,7 @@ local function CreateImportExportModal(parent, onAfterImport)
 
 	local exportBtn = CreateButton(dialog, L["ExportAction"], 130, 28, "primary", function()
 		local str = C:ExportBlackWords()
+		if onAfterTransfer then onAfterTransfer() end
 		editBox:SetText(str)
 		editBox:SetFocus()
 		if editBox.HighlightText then editBox:HighlightText() end
@@ -652,7 +653,7 @@ local function CreateImportExportModal(parent, onAfterImport)
 		if ok then
 			statusFS:SetTextColor(COLORS.success[1], COLORS.success[2], COLORS.success[3], 1)
 			statusFS:SetText(format(L["ImportDetailResult"], added, failed))
-			if onAfterImport then onAfterImport() end
+			if onAfterTransfer then onAfterTransfer() end
 		else
 			statusFS:SetTextColor(COLORS.danger[1], COLORS.danger[2], COLORS.danger[3], 1)
 			statusFS:SetText(msg or L["StringHashMismatch"])
@@ -710,6 +711,50 @@ local function RefreshHeaderAndSidebar()
 	end
 end
 
+local function CreateChoiceModal(page, onSelect)
+	local overlay = _G.CreateFrame("Frame", nil, page)
+	overlay:SetAllPoints()
+	overlay:SetFrameLevel(page:GetFrameLevel()+20)
+	overlay:EnableMouse(true)
+	SetFlatBackdrop(overlay, {0,0,0,0.6}, {0,0,0,0})
+	overlay:Hide()
+	page:SetScript("OnHide", function() overlay:Hide() end)
+	if overlay.SetPropagateKeyboardInput then
+		overlay:SetScript("OnKeyDown", function(self, key)
+			if not InCombatLockdown() then self:SetPropagateKeyboardInput(key ~= "ESCAPE") end
+			if key == "ESCAPE" then self:Hide() end
+		end)
+	end
+	local panel = _G.CreateFrame("Frame", nil, overlay)
+	panel:SetSize(252, 196)
+	panel:SetPoint("CENTER")
+	SetFlatBackdrop(panel, COLORS.windowBg, COLORS.accent)
+	local title = CreateLabel(panel, "", "GameFontNormal", COLORS.accent)
+	title:SetPoint("TOPLEFT", 16, -16)
+	CreateButton(panel, "×", 24, 22, "default", function() overlay:Hide() end):SetPoint("TOPRIGHT", -10, -10)
+	local options = {}
+	for i, pair in ipairs(C:GetLanguageChoices()) do
+		local code = pair[1]
+		local btn = CreatePill(panel, pair[2], 220, 28, function()
+			overlay:Hide()
+			if code ~= C.db.language then onSelect(code) end
+		end)
+		btn:SetPoint("TOPLEFT", 16, -44-(i-1)*35)
+		options[code] = btn
+	end
+	function overlay:Open()
+		if self.SetPropagateKeyboardInput and not InCombatLockdown() then
+			self:SetPropagateKeyboardInput(true)
+			self:EnableKeyboard(true)
+		end
+		title:SetText(L["Language"])
+		options.auto:SetLabel(L["LanguageAuto"])
+		for code, btn in pairs(options) do btn:SetActive(code == C.db.language) end
+		self:Show()
+	end
+	return overlay
+end
+
 local function BuildGeneralPage(parent)
 	local page = _G.CreateFrame("Frame", nil, parent)
 	page:SetAllPoints()
@@ -729,7 +774,41 @@ local function BuildGeneralPage(parent)
 	scrollBar:SetPoint("TOPRIGHT", 0, 0)
 	scrollBar:SetPoint("BOTTOMRIGHT", 0, 0)
 
-	local y = 0
+	local summary = _G.CreateFrame("Frame", nil, content)
+	summary:SetSize(548, 52)
+	summary:SetPoint("TOPLEFT", 0, 0)
+	SetFlatBackdrop(summary, COLORS.cardBg, COLORS.border)
+	local statFilters = CreateLabel(summary, "", "GameFontHighlight", COLORS.text)
+	statFilters:SetPoint("LEFT", 16, 0)
+	local statKeywords = CreateLabel(summary, "", "GameFontHighlight", COLORS.text)
+	statKeywords:SetPoint("LEFT", 210, 0)
+	CreateButton(summary, L["ViewBlockedLog"], 110, 26, "primary", function()
+		ui:SelectTab("log")
+	end):SetPoint("RIGHT", -12, 0)
+
+	local languageButton, languageHint, modal
+	local function CreateLanguageRow(card)
+		local row = _G.CreateFrame("Frame", nil, card)
+		row:SetHeight(46)
+		CreateLabel(row, L["Language"], "GameFontNormal", COLORS.text):SetPoint("TOPLEFT", 12, -5)
+		languageHint = CreateLabel(row, L["SubLanguage"], "GameFontHighlightSmall", COLORS.muted)
+		languageHint:SetPoint("TOPLEFT", 12, -22)
+		languageHint:SetWidth(338)
+		languageButton = CreateButton(row, "", 166, 26, "default", function()
+			if not modal then
+				modal = CreateChoiceModal(page, function(code)
+					C:SetSetting("language", code)
+					languageHint:SetText(L["LanguageReloadHint"])
+					print("|cffff9933ECF|r "..L["LanguageReloadHint"])
+				end)
+			end
+			modal:Open()
+		end)
+		languageButton:SetPoint("RIGHT", -12, 0)
+		return row
+	end
+
+	local y = -62
 	local rows = {}
 	local steppers = {}
 	local function CreateStepper(card, item)
@@ -786,7 +865,9 @@ local function BuildGeneralPage(parent)
 		local rowY = -32
 		for _, item in ipairs(items) do
 			local row
-			if item.step then
+			if item.key == "language" then
+				row = CreateLanguageRow(card)
+			elseif item.step then
 				row = CreateStepper(card, item)
 			else
 				row = CreateOptionRow(card, item.title, item.subtitle, item.tooltip, item, function(checked)
@@ -803,15 +884,17 @@ local function BuildGeneralPage(parent)
 
 	AddSectionCard(L["SectionChatClean"], {
 		{key = "enableDND", title = L["DND"], subtitle = L["SubDND"], tooltip = L["DNDfilterTooltip"]},
-		{key = "enableCFA", title = L["Achievement"], subtitle = L["SubAchievement"], tooltip = L["AchievementFilterTooltip"]},
-		{key = "enableMSF", title = L["MonsterSay"], subtitle = L["SubMonsterSay"], tooltip = L["MonsterSayFilterTooltip"]},
-		{key = "enableLanguage", title = L["BlockOtherLanguages"], subtitle = L["SubOtherLanguages"], tooltip = L["BlockOtherLanguagesTooltip"]},
 		{key = "enableSymbolFilter", title = L["Symbols"], subtitle = L["SymbolHint"], tooltip = L["SymbolHint"]},
+		{key = "enableEmoteTagFilter", title = L["EmoteTags"], subtitle = L["EmoteTagsHint"], tooltip = L["EmoteTagsTooltip"]},
+		{key = "emoteTagThreshold", depends = "enableEmoteTagFilter", title = L["LinkThreshold"], height = 30, step = 1, low = 2, high = 6, fmt = L["EmoteCountFmt"], factor = 1},
 		{key = "enableItemLinkFilter", title = L["ItemLinks"], subtitle = L["ItemLinksHint"], tooltip = L["ItemLinksTooltip"]},
 		{key = "itemLinkThreshold", depends = "enableItemLinkFilter", title = L["LinkThreshold"], height = 30, step = 1, low = 2, high = 6, fmt = L["LinksFmt"], factor = 1},
 		{key = "enableTradeLinkFilter", title = L["TradeLinks"], subtitle = L["TradeLinksHint"], tooltip = L["TradeLinksTooltip"]},
 		{key = "tradeLinkThreshold", depends = "enableTradeLinkFilter", title = L["LinkThreshold"], height = 30, step = 1, low = 1, high = 6, fmt = L["LinksFmt"], factor = 1},
+		{key = "enableCFA", title = L["Achievement"], subtitle = L["SubAchievement"], tooltip = L["AchievementFilterTooltip"]},
 		{key = "enableAggressive", title = L["Aggressive"], subtitle = L["SubAggressive"], tooltip = L["AggressiveTooltip"], dangerTag = L["HighFalsePositiveTag"]},
+		{key = "enableMSF", title = L["MonsterSay"], subtitle = L["SubMonsterSay"], tooltip = L["MonsterSayFilterTooltip"]},
+		{key = "enableLanguage", title = L["BlockOtherLanguages"], subtitle = L["SubOtherLanguages"], tooltip = L["BlockOtherLanguagesTooltip"]},
 	})
 
 	AddSectionCard(L["RepeatOptions"], {
@@ -902,6 +985,7 @@ local function BuildGeneralPage(parent)
 	AddSectionCard(L["SectionInterface"], {
 		{key = "minimapButton", title = L["MinimapButton"], subtitle = L["SubMinimapButton"], tooltip = L["MinimapButtonTooltip"]},
 		{key = "uiScale", title = L["WindowScale"], height = 34, step = 0.05, low = 0.8, high = 1.25, fmt = "%d%%", factor = 100},
+		{key = "language", height = 46},
 	})
 
 	local totalHeight = -y
@@ -926,7 +1010,15 @@ local function BuildGeneralPage(parent)
 		scrollBar:SetValue(nextVal)
 	end)
 
+	function page:RefreshStats()
+		local stats = C:GetGeneralStats()
+		statFilters:SetText(format(L["SummaryEnabledFilters"], stats.enabledFilters, stats.totalFilters))
+		statKeywords:SetText(format(L["SummaryKeywords"], stats.keywordCount))
+	end
+
 	function page:Refresh()
+		self:RefreshStats()
+		languageButton:SetLabel(C:GetLanguageDisplayLabel(C.db.language).."  ›")
 		for key, row in pairs(rows) do
 			row:SetChecked(C:GetSetting(key))
 		end
@@ -1024,10 +1116,48 @@ local function BuildKeywordsPage(parent)
 		statusLabel:SetText(text)
 	end
 
+	local editingKey, addBtn, cancelBtn
+	local function SetEditing(item)
+		editingKey = item and item.key
+		kwInput:SetWidth(item and 258 or 314)
+		kwInput:SetText(editingKey or "")
+		regexCheck:SetChecked(item and item.regex)
+		lesserCheck:SetChecked(item and item.lesser)
+		addBtn:SetWidth(item and 56 or 70)
+		addBtn:SetLabel(item and L["Save"] or L["Add"])
+		if item then
+			cancelBtn:Show()
+			SetFeedback(format(L["KeywordEditing"], editingKey), COLORS.accent)
+			kwInput:SetFocus()
+		else
+			cancelBtn:Hide()
+			kwInput:ClearFocus()
+			SetFeedback(L["KeywordAddDefaultHint"], COLORS.muted)
+		end
+		kwInput:UpdatePlaceholder()
+	end
+	function page:CancelEdit()
+		if editingKey then
+			SetEditing(nil)
+			self:RefreshListOnly(true)
+		end
+	end
+
 	local function SubmitKeywords()
 		local raw = kwInput:GetText() or ""
 		local isRegex = regexCheck:GetChecked()
 		local isLesser = lesserCheck:GetChecked()
+		if editingKey then
+			local ok, result = C:UpdateBlackWord(editingKey, raw, isRegex, isLesser)
+			if not ok then
+				SetFeedback(result, COLORS.danger)
+				return
+			end
+			SetEditing(nil)
+			SetFeedback(format(L["KeywordUpdated"], result), COLORS.success)
+			page:Refresh()
+			return
+		end
 		local added, failed, _, restored = C:BatchAddBlackWords(raw, isRegex, isLesser)
 		if added > 0 then
 			kwInput:SetText("")
@@ -1049,8 +1179,14 @@ local function BuildKeywordsPage(parent)
 		end
 	end
 
-	local addBtn = CreateButton(addCard, L["Add"], 70, 28, "primary", SubmitKeywords)
+	addBtn = CreateButton(addCard, L["Add"], 70, 28, "primary", SubmitKeywords)
 	addBtn:SetPoint("TOPRIGHT", -12, -10)
+	cancelBtn = CreateButton(addCard, L["Cancel"], 52, 28, "default", function() page:CancelEdit() end)
+	cancelBtn:SetPoint("RIGHT", addBtn, "LEFT", -6, 0)
+	cancelBtn:Hide()
+	kwInput:SetScript("OnEscapePressed", function(self)
+		if editingKey then page:CancelEdit() else self:ClearFocus() end
+	end)
 	kwInput:SetScript("OnEnterPressed", SubmitKeywords)
 
 	-- 2. Filter & Action Bar
@@ -1084,6 +1220,7 @@ local function BuildKeywordsPage(parent)
 			format(L["DoYouWantToClear"], L["BlackList"]),
 			function()
 				C:ClearBlackWords()
+				if editingKey then SetEditing(nil) end
 				SetFeedback(L["KeywordsCleared"], COLORS.muted)
 				page:Refresh()
 			end
@@ -1117,20 +1254,27 @@ local function BuildKeywordsPage(parent)
 			row.toggle:SetSize(16, 16)
 			row.toggle:SetPoint("LEFT", 8, 0)
 			row.wordFS:SetPoint("LEFT", 32, 0)
-			row.wordFS:SetWidth(266)
+			row.wordFS:SetWidth(222)
 			if row.wordFS.SetWordWrap then row.wordFS:SetWordWrap(false) end
 
 			row.tagFS = CreateLabel(row, "", "GameFontHighlightSmall", COLORS.accent)
-			row.tagFS:SetPoint("LEFT", 306, 0)
-			row.tagFS:SetWidth(120)
+			row.tagFS:SetPoint("LEFT", 260, 0)
+			row.tagFS:SetWidth(106)
 
 			row.countFS = CreateLabel(row, "", "GameFontHighlightSmall", COLORS.dim)
-			row.countFS:SetPoint("RIGHT", -44, 0)
+			row.countFS:SetPoint("RIGHT", -84, 0)
 			row.countFS:SetJustifyH("RIGHT")
 
+			row.editBtn = CreateButton(row, L["Edit"], 42, 20, "default", function()
+				if not row._item then return end
+				SetEditing(row._item)
+				page:RefreshListOnly(true)
+			end)
+			row.editBtn:SetPoint("RIGHT", -34, 0)
 			row.delBtn = CreateButton(row, "×", 24, 20, "danger", function()
 				local item = row._item
 				if item and C:RemoveBlackWord(item.key) then
+					if editingKey == item.key then SetEditing(nil) end
 					SetFeedback(format(L["KeywordRemoved"], item.key), COLORS.muted)
 					page:Refresh()
 				end
@@ -1139,9 +1283,12 @@ local function BuildKeywordsPage(parent)
 
 			row:EnableMouse(true)
 			row:SetScript("OnEnter", function(self) SetFillColor(self, COLORS.rowHoverBg) end)
-			row:SetScript("OnLeave", function(self) SetFillColor(self, self._baseBg) end)
+			row:SetScript("OnLeave", function(self)
+				SetFillColor(self, self._item and self._item.key == editingKey and COLORS.accentBg or self._baseBg)
+			end)
 		end,
 		function(row, item)
+			SetFillColor(row, item.key == editingKey and COLORS.accentBg or row._baseBg)
 			row.toggle:SetChecked(not item.disabled)
 			row.wordFS:SetAlpha(item.disabled and 0.5 or 1)
 			row.wordFS:SetText((item.disabled and "["..L["Disabled"].."] " or "") .. item.key)
@@ -1169,6 +1316,7 @@ local function BuildKeywordsPage(parent)
 		CreateButton(footer, L["KeywordPresets"], 86, 24, "default", function()
 			if not modal then
 				modal = CreatePresetKeywordsModal(page, function(added, skipped)
+					if editingKey then SetEditing(nil) end
 					SetFeedback(format(L["PresetResult"], added, skipped), COLORS.success)
 					page:Refresh()
 				end)
@@ -1262,6 +1410,7 @@ local function BuildKeywordsPage(parent)
 	end
 
 	function page:RefreshListOnly(keep)
+		if editingKey and not C.db.blackWordList[editingKey] then SetEditing(nil) end
 		local entries, counts = C:GetBlackWordEntries(ui.kwFilter, ui.kwSearch)
 		pills.all:SetLabel(format("%s(%d)", L["FilterAll"], counts.all))
 		pills.normal:SetLabel(format("%s(%d)", L["FilterNormal"], counts.normal))
@@ -1277,6 +1426,7 @@ local function BuildKeywordsPage(parent)
 	function page:Refresh()
 		self:RefreshListOnly()
 		self:RefreshFooter()
+		ui.pages.general:RefreshStats()
 		RefreshHeaderAndSidebar()
 	end
 
@@ -1314,19 +1464,48 @@ local function BuildPlayersPage(parent)
 	end
 	input:SetScript("OnEnterPressed", Add)
 	CreateButton(panel, L["AddPlayer"], 136, 28, "primary", Add):SetPoint("TOPRIGHT", -12, -8)
+	local replyPanel = _G.CreateFrame("Frame", nil, page)
+	replyPanel:SetSize(562, 76)
+	replyPanel:SetPoint("TOPLEFT", 0, -76)
+	SetFlatBackdrop(replyPanel, COLORS.cardBg, COLORS.borderDim)
+	local enabled = CreateCompactCheckbox(replyPanel, L["BlockAutoReplyEnable"], L["BlockAutoReplyHint"], function(value)
+		C:SetSetting("enableBlockAutoReply", value)
+	end)
+	enabled:SetWidth(530)
+	enabled:SetPoint("TOPLEFT", 12, -6)
+	local reply = CreateInputBox(replyPanel, 458, 28, L["BlockAutoReplyPlaceholder"])
+	reply:SetPoint("BOTTOMLEFT", 12, 10)
+	local function SaveReply(clearFocus)
+		local text = reply:GetText() or ""
+		if text ~= C.db.blockAutoReplyText then
+			C:SetSetting("blockAutoReplyText", text)
+			status:SetText(L["ReplySaved"])
+		end
+		reply:SetText(C:GetBlockAutoReplyText())
+		if clearFocus and reply:HasFocus() then reply:ClearFocus() end
+		reply:UpdatePlaceholder()
+	end
+	local lost = reply:GetScript("OnEditFocusLost")
+	reply:SetScript("OnEditFocusLost", function(self)
+		lost(self)
+		SaveReply()
+	end)
+	reply:SetScript("OnEnterPressed", function() SaveReply(true) end)
+	CreateButton(replyPanel, L["Save"], 72, 28, "primary", function() SaveReply(true) end):SetPoint("BOTTOMRIGHT", -12, 10)
+
 	local search = CreateInputBox(page, 310, 28, L["PlayerSearch"])
-	search:SetPoint("TOPLEFT", 0, -76)
+	search:SetPoint("TOPLEFT", 0, -160)
 	search._onChanged = function() page:Refresh() end
 	local count = CreateLabel(page, "", "GameFontHighlightSmall", COLORS.muted)
-	count:SetPoint("TOPLEFT", 326, -84)
+	count:SetPoint("TOPLEFT", 326, -168)
 	local clear = CreateButton(page, L["ClearUp"], 86, 26, "danger", function()
 		ui.confirmModal:ShowConfirm(L["ClearUp"], L["ClearPlayers"], function()
 			C:ClearManualBlockedPlayers()
 			status:SetText(L["PlayerHelp"])
 		end)
 	end)
-	clear:SetPoint("TOPRIGHT", 0, -77)
-	local list = CreateVirtualList(page, 562, 350, 28, L["NoPlayers"], function(row)
+	clear:SetPoint("TOPRIGHT", 0, -161)
+	local list = CreateVirtualList(page, 562, 266, 28, L["NoPlayers"], function(row)
 		row.nameText = CreateLabel(row, "", "GameFontHighlight", COLORS.text)
 		row.nameText:SetWidth(335)
 		row.nameText:SetWordWrap(false)
@@ -1348,8 +1527,14 @@ local function BuildPlayersPage(parent)
 		end
 		row.added:SetText(text)
 	end)
-	list.frame:SetPoint("TOPLEFT", 0, -112)
+	list.frame:SetPoint("TOPLEFT", 0, -196)
 	function page:Refresh(keep)
+		enabled:SetChecked(C.db.enableBlockAutoReply)
+		reply:SetAlpha(C.db.enableBlockAutoReply and 1 or 0.55)
+		if not reply:HasFocus() then
+			reply:SetText(C:GetBlockAutoReplyText())
+			reply:UpdatePlaceholder()
+		end
 		local query = search:GetText() or ""
 		local entries, total = C:GetManualBlockedPlayerEntries(query)
 		count:SetText(format("%d / %d", #entries, total))
@@ -2271,7 +2456,8 @@ local function EnsureMainFrame()
 		log      = BuildLogPage(contentArea),
 	}
 	ui.ioModal = CreateImportExportModal(frame, function()
-		if ui.pages.keywords then ui.pages.keywords:Refresh() end
+		ui.pages.keywords:CancelEdit()
+		ui.pages.keywords:Refresh()
 	end)
 
 	ui.frame = frame

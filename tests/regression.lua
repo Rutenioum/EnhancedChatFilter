@@ -30,6 +30,8 @@ local function makeMockWidget(events, labels)
   function o:Hide() self._shown = false end
   function o:IsShown() return self._shown end
   function o:EnableMouse(value) self.mouseEnabled=value end
+  function o:SetPropagateKeyboardInput(val) self.propagate=val end
+  function o:EnableKeyboard(val) self.keyboard=val end
   function o:EnableMouseWheel() end
   function o:SetMovable() end
   function o:SetClampedToScreen() end
@@ -83,6 +85,7 @@ end
 
 local function setup(modern, saved, noLibs, failRegistration, withUI, locale, readBubble, toc)
  local env = setmetatable({}, {__index = _G})
+ env.InCombatLockdown=function() return false end
  env._G = env
  env.format, env.max, env.min, env.tremove = string.format, math.max, math.min, table.remove
  local events, filters, timers, output = {}, {}, {}, {}
@@ -156,7 +159,7 @@ local function setup(modern, saved, noLibs, failRegistration, withUI, locale, re
  env.C_AddOns = {
   GetAddOnMetadata = function(_, field)
    if field == 'Title' then return 'EnhancedChatFilter Forever' end
-   if field == 'Version' then return '1.4.3' end
+   if field == 'Version' then return '1.5.0' end
   end,
  }
  env.C_CVar = {GetCVar = function(key)
@@ -504,33 +507,16 @@ end)
 test('display name and SemVer version formatting', function()
  local c = setup()
  assert(c:GetDisplayName() == 'EnhancedChatFilter Forever')
- assert(c:GetVersion() == '1.4.3')
- assert(c:FormatVersion() == 'v1.4.3')
+ assert(c:GetVersion() == '1.5.0')
+ assert(c:FormatVersion() == 'v1.5.0')
 end)
 test('enUS acts as default fallback locale on English clients', function()
- local env = setmetatable({GetLocale = function() return 'enUS' end}, {__index = _G})
- local ns = {{}, {}, {}}
- for _, path in ipairs({'Locales/enUS.lua', 'Locales/zhCN.lua', 'Locales/zhTW.lua'}) do
-  local f = assert(io.open(path, 'rb')); local src = f:read('*a'); f:close()
-  local chunk = assert(loadstring((src:gsub('^\239\187\191', '')), '@' .. path))
-  setfenv(chunk, env)
-  chunk('EnhancedChatFilterForever', ns)
- end
- assert(ns[2]['TabGeneral'] == 'General' and ns[2]['TabKeywords'] == 'Keywords')
+ local _,_,_,_,_,_,b=setup(false,nil,false,false,true,'enUS')
+ assert(b.locale=='enUS' and b.locales.enUS.TabGeneral=='General' and b.locales.enUS.TabKeywords=='Keywords')
 end)
 test('all locale keys exist in enUS, zhCN, and zhTW', function()
- local function loadLocale(path, loc)
-  local env = setmetatable({GetLocale = function() return loc end}, {__index = _G})
-  local ns = {{}, {}, {}}
-  local f = assert(io.open(path, 'rb')); local src = f:read('*a'); f:close()
-  local chunk = assert(loadstring((src:gsub('^\239\187\191', '')), '@' .. path))
-  setfenv(chunk, env)
-  chunk('EnhancedChatFilterForever', ns)
-  return ns[2]
- end
- local enUS = loadLocale('Locales/enUS.lua', 'enUS')
- local zhCN = loadLocale('Locales/zhCN.lua', 'zhCN')
- local zhTW = loadLocale('Locales/zhTW.lua', 'zhTW')
+ local _,_,_,_,_,_,b=setup()
+ local enUS,zhCN,zhTW=b.locales.enUS,b.locales.zhCN,b.locales.zhTW
  local missing = {}
  for _, file in ipairs({'config.lua', 'ui.lua', 'minimap.lua', 'filters.lua'}) do
   local f = assert(io.open(file, 'rb')); local src = f:read('*a'); f:close()
@@ -564,7 +550,7 @@ test('repair invalid fields without losing custom choices',function()
   systemWordList={['']=true,[3]=true},crossRepeatWindow=900,bubbleMode=2})
  assert(not c.db.channelMatrix.say.keyword and c.db.channelMatrix.party['repeat'])
  assert(c.db.exemptions.friends and c.db.exemptions.guild and not next(c.db.systemWordList))
- assert(c.db.crossRepeatWindow==60 and c.db.bubbleMode=='off')
+ assert(c.db.crossRepeatWindow==60 and c.db.bubbleMode=='city')
  c:SetSetting('crossRepeatWindow',1)
  assert(c.db.crossRepeatWindow==5)
 end)
@@ -703,7 +689,7 @@ test('bubble cities, zone transitions and original value',function()
  env.C_CVar.SetCVar=function(k,v) assert(k=='chatBubbles'); writes[#writes+1]=v end
  fire('ZONE_CHANGED')
  assert(#writes==0)
- c:HandleSlashCommand('bubble')
+ assert(c.db.bubbleMode=='city')
  for _,zone in ipairs({'暴风城','奧格瑪','STORMWIND City'}) do
   env.zone=zone
   fire('ZONE_CHANGED_NEW_AREA')
@@ -1477,17 +1463,23 @@ end)
 test('stepper buttons honor item filter switch and scale reset',function()
  local c,_,env=setup()
  assert(c:ShowUI('general'))
- local link,trade,scale,reset
+ local emote,link,trade,scale,reset
  for _,w in ipairs(env.widgets) do
   if w.label and w.label:GetText()=='+' and w:GetWidth()==24 then
    if w.parent:GetHeight()==30 then
-    if not link then link=w else trade=w end
+    if not emote then emote=w elseif not link then link=w else trade=w end
    end
    if w.parent:GetHeight()==34 then scale=w end
   end
   if w.label and w.label:GetText()=='重置窗口' then reset=w end
  end
  local function click(w) w:GetScript('OnClick')(w) end
+ c:SetSetting('enableEmoteTagFilter',false)
+ click(emote)
+ assert(c.db.emoteTagThreshold==3)
+ c:SetSetting('enableEmoteTagFilter',true)
+ click(emote)
+ assert(c.db.emoteTagThreshold==4)
  c:SetSetting('enableItemLinkFilter',false)
  click(link)
  assert(c.db.itemLinkThreshold==3)
@@ -1893,6 +1885,246 @@ test('learning UI renders identified and whitelisted players in all locales',fun
   assert(c:IsPlayerAutoLearnWhitelisted('First Last'))
   assert(c:GetAutoLearnStats().whitelisted==1)
  end
+end)
+
+local function widget(env,text,width)
+ for _,w in ipairs(env.widgets) do
+  if (not width or w:GetWidth()==width) and ((text and w.label and w.label:GetText()==text) or
+   (not text and w._kind=='EditBox')) then return w end
+ end
+ error('missing widget '..tostring(text)..' '..tostring(width))
+end
+
+local function clickWidget(env,text,width)
+ local w=widget(env,text,width)
+ w:GetScript('OnClick')(w)
+ return w
+end
+
+test('city bubble migration runs exactly once',function()
+ for _,mode in ipairs({'off','all'}) do
+  local c=setup(false,{bubbleMode=mode})
+  assert(c.db.bubbleMode=='city' and c.db.bubbleCityMigrated)
+  c:SetSetting('bubbleMode',mode)
+  assert(setup(false,c.db).db.bubbleMode==mode)
+ end
+ assert(setup(false,{bubbleCityMigrated=true,bubbleMode=8}).db.bubbleMode=='city')
+end)
+
+test('language follows client, persists and selects matching presets',function()
+ local c,_,_,_,_,_,b=setup(false,{language='bad'},false,false,true,'frFR')
+ assert(c.db.language=='auto' and b.locale=='enUS' and #c:GetLanguageChoices()==4)
+ assert(not c:IsChineseLocale() and #c:GetKeywordPresets()==0)
+ c:SetSetting('language','zhTW')
+ assert(c:GetKeywordPresets()[1].lesser[2]=='100治療')
+ local saved=setup(false,c.db,false,false,true,'enUS')
+ assert(saved:IsChineseLocale() and saved:GetKeywordPresets()[1].lesser[2]=='100治療')
+ c:SetSetting('language','zhCN')
+ assert(c:GetKeywordPresets()[1].lesser[2]=='100治疗')
+ b.locales.zhCN.ReasonTooManyEmotes=nil
+ assert(c:TestMessage(('{abc}'):rep(3)).reason=='[Too many emotes (3)]')
+ c:SetSetting('language','enUS')
+ assert(not c:IsChineseLocale())
+end)
+
+test('overview stats, log shortcut and language selection',function()
+ local c,_,env=setup()
+ c:AddBlackWord('hello')
+ assert(c:ShowUI('general'))
+ local old=c:GetGeneralStats()
+ assert(old.totalFilters==17)
+ local function label(text)
+  for _,v in ipairs(env.labels) do if v:GetText()==text then return v end end
+  error('missing '..text)
+ end
+ label('关键词：1 条')
+ local filter=label('已启用过滤：'..old.enabledFilters..' / 17')
+ c:SetSetting('enableEmoteTagFilter',false)
+ assert(filter:GetText()=='已启用过滤：'..(old.enabledFilters-1)..' / 17')
+ local notice
+ env.print=function(t) notice=t end
+ local lang=clickWidget(env,'自动（简体中文）  ›')
+ local overlay=widget(env,'English',220).parent.parent
+ assert(overlay:IsShown() and overlay.keyboard and overlay.propagate)
+ overlay:GetScript('OnKeyDown')(overlay,'ESCAPE')
+ assert(not overlay:IsShown() and not overlay.propagate and c.db.language=='auto')
+ clickWidget(env,'自动（简体中文）  ›')
+ clickWidget(env,'English',220)
+ assert(c.db.language=='enUS' and lang.label:GetText()=='English  ›' and notice:find('/reload',1,true))
+ label('Language changed. Type /reload to refresh the interface.')
+ clickWidget(env,'查看拦截日志 →')
+end)
+
+test('keyword edit validates first and preserves state',function()
+ local c=setup()
+ c.db.blackWordList={SPAM={disabled=true,count=42},TAKEN={}}
+ assert(not c:UpdateBlackWord('SPAM','taken'))
+ assert(not c:UpdateBlackWord('SPAM','[',true))
+ assert(not c:UpdateBlackWord('SPAM','  '))
+ assert(not c:UpdateBlackWord('missing','word'))
+ assert(c.db.blackWordList.SPAM.count==42)
+ local ok,k=c:UpdateBlackWord('SPAM','  new  ')
+ assert(ok and k=='NEW' and not c.db.blackWordList.SPAM)
+ assert(c.db.blackWordList.NEW.disabled and c.db.blackWordList.NEW.count==42)
+ assert(c:UpdateBlackWord('NEW','sp.m',true,true))
+ local entry=c.db.blackWordList['sp.m']
+ assert(entry.regex and entry.lesser and entry.disabled and not entry.count)
+end)
+
+test('inline keyword editor supports conflict, Enter, Escape and delete',function()
+ local c,_,env=setup()
+ c:AddBlackWord('alpha',true,true)
+ c:AddBlackWord('beta')
+ assert(c:ShowUI('keywords'))
+ local function edit(key)
+  for _,w in ipairs(env.widgets) do
+   if w.editBtn and w._item and w._item.key==key then
+    w.editBtn:GetScript('OnClick')(w.editBtn)
+    return w
+   end
+  end
+  error('missing keyword '..key)
+ end
+ edit('alpha')
+ local input=widget(env,nil,258)
+ assert(input:GetText()=='alpha' and input:HasFocus())
+ assert(widget(env,'正则',64):GetChecked() and widget(env,'次级',64):GetChecked())
+ clickWidget(env,'正则',64)
+ clickWidget(env,'次级',64)
+ input:SetText('beta')
+ clickWidget(env,'保存',56)
+ assert(input:GetText()=='beta' and input:GetWidth()==258)
+ input:SetText('gamma')
+ input:GetScript('OnEnterPressed')(input)
+ assert(c:TestMessage('gamma').blocked and input:GetWidth()==314 and input:GetText()=='')
+ edit('GAMMA')
+ input:GetScript('OnEscapePressed')(input)
+ assert(input:GetWidth()==314)
+ edit('GAMMA')
+ clickWidget(env,'取消',52)
+ assert(input:GetWidth()==314)
+ local row=edit('GAMMA')
+ row.delBtn:GetScript('OnClick')(row.delBtn)
+ assert(not c.db.blackWordList.GAMMA and input:GetWidth()==314)
+end)
+
+test('whisper reply is opt-in, per sender, throttled and pause aware',function()
+ local c,chat,env=setup()
+ local sent={}
+ env.C_ChatInfo=env.C_ChatInfo or {}
+ env.C_ChatInfo.SendChatMessage=function(msg,kind,lang,target)
+  assert(kind=='WHISPER' and not lang and msg=='busy')
+  sent[#sent+1]=target
+ end
+ assert(c:AddManualBlockedPlayer('Other'))
+ assert(c:AddManualBlockedPlayer('Next-Far'))
+ local function whisper(id,name)
+  return chat('CHAT_MSG_WHISPER','hello',id,nil,name)
+ end
+ assert(whisper(1))
+ c:SetSetting('enableBlockAutoReply',true)
+ assert(whisper(2))
+ c:SetSetting('blockAutoReplyText','busy')
+ for i,event in ipairs({'SAY','CHANNEL','YELL','PARTY'}) do assert(chat('CHAT_MSG_'..event,'hello',i+2)) end
+ assert(#sent==0)
+ assert(whisper(7) and whisper(7) and whisper(8,'Next-Far'))
+ assert(#sent==2 and sent[1]=='Other' and sent[2]=='Next-Far')
+ env.now=159
+ assert(whisper(9) and #sent==2)
+ env.now=160
+ assert(whisper(10) and #sent==3)
+ c:SetPaused(true)
+ env.now=225
+ assert(not whisper(11) and #sent==3)
+end)
+
+test('reply UI cleans escapes, trims UTF-8 and tolerates API errors',function()
+ local c,chat,env=setup()
+ assert(c:ShowUI('players'))
+ local box=widget(env,nil,458)
+ box:SetText('  |cffff0000a\nb\r|r  ')
+ box:GetScript('OnEditFocusLost')(box)
+ assert(c.db.blockAutoReplyText=='cffff0000abr')
+ box:SetText('ab'..('好'):rep(60))
+ box:GetScript('OnEnterPressed')(box)
+ assert(c.db.blockAutoReplyText=='ab'..('好'):rep(59))
+ clickWidget(env,'自动回复已屏蔽玩家的密语')
+ assert(c.db.enableBlockAutoReply)
+ assert(c:AddManualBlockedPlayer('Other'))
+ local n=0
+ env.SendChatMessage=function() n=n+1; error('protected') end
+ for i=1,6 do
+  env.now=i*61
+  assert(chat('CHAT_MSG_WHISPER','hello',i))
+ end
+ assert(n==6 and not c:IsPaused() and c.sessionBlockedCount==6)
+end)
+
+test('emote tags and textures count together with separate raid markers',function()
+ local c,chat=setup()
+ local msg='{天使}{生气}{大笑}'
+ assert(c.db.enableEmoteTagFilter and c.db.emoteTagThreshold==3)
+ assert(c:TestMessage(msg).reason=='[表情过多(3)]' and chat('CHAT_MSG_CHANNEL',msg,1))
+ local e=c.blockedHistory[1]
+ assert(e.reasonType=='emoteTag' and c:InferReasonCategory(e)=='other')
+ assert(not c:TestMessage('哈哈{微笑}{大笑}').blocked)
+ assert(c:TestMessage('{rt1}{rt2}'..msg).reasonType=='symbol')
+ assert(c:TestMessage(('|Ticon:12|t'):rep(3)).reasonType=='emoteTag')
+ assert(c:TestMessage('{smile}{微笑}|Ticon:12|t').reasonType=='emoteTag')
+ assert(not c:TestMessage('{123}{---}{a b}{abc:def}{a/b}{a\\b}{abcdefg}{微笑}{rt1}').blocked)
+ c:SetSetting('enableSymbolFilter',false)
+ assert(not c:TestMessage(('|TInterface\\TargetingFrame\\UI-RaidTargetingIcon_2:0|t'):rep(3)).blocked)
+ c:SetSetting('emoteTagThreshold',1)
+ assert(c.db.emoteTagThreshold==2 and c:TestMessage('{a}{b}').blocked)
+ c:SetSetting('emoteTagThreshold',9)
+ assert(c.db.emoteTagThreshold==6 and not c:TestMessage(msg).blocked)
+ c:SetSetting('enableEmoteTagFilter',false)
+ assert(not c:TestMessage(msg..msg).blocked)
+end)
+
+test('emote scope and relationship exemptions',function()
+ local c,chat=setup()
+ c.db.enableRepeat,c.db.enableBurstFilter,c.db.enableCrossRepeat=false,false,false
+ local msg='{天使}{生气}{大笑}'
+ for i,e in ipairs({'PARTY','RAID','INSTANCE_CHAT'}) do assert(not chat('CHAT_MSG_'..e,msg,i)) end
+ for i,g in ipairs({'friend','guild','group'}) do assert(not chat('CHAT_MSG_CHANNEL',msg,10+i,'Player-'..g)) end
+ for i,e in ipairs({'SAY','YELL','WHISPER','CHANNEL'}) do assert(chat('CHAT_MSG_'..e,msg,20+i)) end
+end)
+
+test('invalid new settings repair safely and preserve valid disabled options',function()
+ local c=setup(false,{bubbleCityMigrated=true,bubbleMode='off',language=false,
+  enableEmoteTagFilter='no',emoteTagThreshold=0/0,enableBlockAutoReply='yes',blockAutoReplyText={}})
+ assert(c.db.language=='auto' and c.db.bubbleMode=='off')
+ assert(c.db.enableEmoteTagFilter and c.db.emoteTagThreshold==3)
+ assert(not c.db.enableBlockAutoReply and c:GetBlockAutoReplyText()=='')
+ c:SetSetting('enableEmoteTagFilter',false)
+ c:SetSetting('blockAutoReplyText',('字'):rep(61))
+ local saved=setup(false,c.db)
+ assert(not saved.db.enableEmoteTagFilter and #saved.db.blockAutoReplyText==180)
+end)
+
+test('whisper reply excludes privileged senders and handles same-realm aliases',function()
+ local c,chat,env=setup()
+ c:AddManualBlockedPlayer('Other')
+ c:SetSetting('blockAutoReplyText','busy')
+ c:SetSetting('enableBlockAutoReply',true)
+ local sent={}
+ env.SendChatMessage=function(_,_,_,target) sent[#sent+1]=target end
+ for i,flag in ipairs({'GM','DEV'}) do
+  env.filters.CHAT_MSG_WHISPER({},'CHAT_MSG_WHISPER','hi','Other','Common','','',flag,0,0,'',0,i,'Player-other',0)
+ end
+ assert(#sent==0)
+ assert(chat('CHAT_MSG_WHISPER','hi',3,nil,'Other-Realm'))
+ assert(chat('CHAT_MSG_WHISPER','hi',4,nil,'Other'))
+ assert(#sent==1 and sent[1]=='Other')
+end)
+
+test('emote tags preserve keyword text and pause skips filtering',function()
+ local c,chat=setup()
+ c:AddBlackWord('微笑')
+ assert(c:TestMessage('{微笑}').reasonType=='keyword')
+ c:SetPaused(true)
+ assert(not chat('CHAT_MSG_SAY','{a}{b}{c}',1))
 end)
 
 print(string.format('%d/%d passed',total-failures,total))

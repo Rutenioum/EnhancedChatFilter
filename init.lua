@@ -3,8 +3,30 @@ local _, ecf = ...
 ecf[1] = {} -- Base
 ecf[2] = {} -- Locales
 ecf[3] = {} -- Config
-setmetatable(ecf[2], {__index=function(_, key) return key end})
 local B = unpack(ecf)
+B.locales, B.locale = {}, "enUS"
+
+function B:RegisterLocale(code)
+	self.locales[code] = {}
+	return self.locales[code]
+end
+
+function B:ResolveLocale(choice)
+	if choice == "auto" then choice = GetLocale() end
+	return self.locales[choice] and choice or "enUS"
+end
+
+function B:SelectLocale(choice)
+	self.locale = self:ResolveLocale(choice)
+	return self.locale
+end
+
+setmetatable(ecf[2], {__index=function(_, key)
+	local cur, en = B.locales[B.locale], B.locales.enUS
+	if cur and cur[key] ~= nil then return cur[key] end
+	if en and en[key] ~= nil then return en[key] end
+	return key
+end})
 
 -- Restricted chat values must be left to Blizzard's normal chat display.
 function B:IsReadable(...)
