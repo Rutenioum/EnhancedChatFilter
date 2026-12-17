@@ -5,7 +5,7 @@
 ## Notes-zhCN: 魔兽世界无限服聊天、关键词、防刷屏与拾取过滤插件（作者：Rutenioum）。唯一官方发布源：GitHub 与 CurseForge。
 ## Notes-zhTW: 魔獸世界無限服聊天、關鍵詞、防洗頻與拾取過濾插件（作者：Rutenioum）。唯一官方發布源：GitHub 與 CurseForge。
 ## Author: Rutenioum
-## Version: 1.5.0
+## Version: 1.5.1
 ## X-Curse-Project-ID: 1865258
 ## IconTexture: Interface\AddOns\EnhancedChatFilterForever\Media\ECFIcon
 ## Category-enUS: Chat

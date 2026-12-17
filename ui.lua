@@ -857,6 +857,7 @@ local function BuildGeneralPage(parent)
 		return row
 	end
 
+	local instanceStatus
 	local function AddSectionCard(title, items)
 		local card = _G.CreateFrame("Frame", nil, content)
 		card:SetWidth(548)
@@ -875,7 +876,13 @@ local function BuildGeneralPage(parent)
 
 		for _, item in ipairs(items) do
 			local row
-			if item.key == "language" then
+			if item.key == "instanceStatus" then
+				row = _G.CreateFrame("Frame", nil, card)
+				instanceStatus = CreateLabel(row, "", "GameFontHighlightSmall", COLORS.muted)
+				instanceStatus:SetPoint("LEFT", 10, 0)
+				instanceStatus:SetWidth(510)
+				SingleLine(instanceStatus)
+			elseif item.key == "language" then
 				row = CreateLanguageRow(card)
 			elseif item.step then
 				row = CreateStepper(card, item)
@@ -984,6 +991,21 @@ local function BuildGeneralPage(parent)
 		zone:SetText(format(L["Zone"], self.bubbleZone or "?") .. (self.bubbleHidden and L["Hidden"] or ""))
 	end
 
+	AddSectionCard(L["SectionInstanceChannels"], {
+		{key="hidePublicInDungeon", title=L["HideDungeon"], subtitle=L["PublicSub"]},
+		{key="hidePublicInBattleground", title=L["HideBattleground"], subtitle=L["GroupSub"]},
+		{key="instanceStatus", height=24},
+	})
+	function C:OnInstanceChannelsChanged()
+		local text = L["Instance_" .. (self.instanceKind or "none")]
+		if self.instancePublicHidden then
+			text = text .. format(L["ChannelsHidden"], #self.db.instanceHiddenChannels)
+		elseif #self.db.instanceHiddenChannels > 0 then
+			text = text .. " · " .. L["ChannelsPending"]
+		end
+		instanceStatus:SetText(text)
+	end
+
 	AddSectionCard(L["SectionSocialAddons"], {
 		{key = "enableInvite", title = L["BlockStrangersInvite"], subtitle = L["SubStrangersInvite"], tooltip = L["BlockStrangersInviteTooltip"]},
 		{key = "enableCommunity", title = L["BlockCommunityInvite"], subtitle = L["SubCommunityInvite"], tooltip = L["BlockCommunityInviteTooltip"]},
@@ -1067,6 +1089,7 @@ local function BuildGeneralPage(parent)
 		minus:SetDisabledState(not C.db.enableCrossRepeat or n <= 5)
 		plus:SetDisabledState(not C.db.enableCrossRepeat or n >= 60)
 		C:OnBubbleChanged()
+		C:OnInstanceChannelsChanged()
 		LayoutCards()
 		RefreshHeaderAndSidebar()
 	end
@@ -1084,7 +1107,7 @@ local function CreatePresetKeywordsModal(page, onImport)
 	page:SetScript("OnHide", function() overlay:Hide() end)
 
 	local panel = _G.CreateFrame("Frame", nil, overlay)
-	panel:SetSize(460, 300)
+	panel:SetSize(492, 424)
 	panel:SetPoint("CENTER", 0, 0)
 	SetFlatBackdrop(panel, COLORS.windowBg, COLORS.accent)
 	CreateLabel(panel, L["KeywordPresets"], "GameFontNormalLarge", COLORS.accent):SetPoint("TOPLEFT", 16, -14)
@@ -1104,22 +1127,54 @@ local function CreatePresetKeywordsModal(page, onImport)
 		end
 		submit:SetDisabledState(true)
 	end
+	local sf = _G.CreateFrame("ScrollFrame", nil, panel)
+	sf:SetPoint("TOPLEFT", 16, -62)
+	sf:SetPoint("BOTTOMRIGHT", -30, 48)
+	sf:EnableMouseWheel(true)
+	local content = _G.CreateFrame("Frame", nil, sf)
+	content:SetWidth(446)
+	sf:SetScrollChild(content)
+	local bar = CreateSlimScrollBar(panel, function(value) sf:SetVerticalScroll(value) end)
+	bar:SetPoint("TOPRIGHT", -14, -62)
+	bar:SetPoint("BOTTOMRIGHT", -14, 48)
+	local groups, limit = {}, 0
 	for i, pack in ipairs(C:GetKeywordPresets()) do
-		local y = -62 - (i-1)*64
-		local box = CreateCompactCheckbox(panel, pack.title, nil, Update)
-		box:SetWidth(420)
-		box:SetPoint("TOPLEFT", 16, y)
-		box:SetChecked(true)
+		local box = CreateCompactCheckbox(content, pack.title, nil, Update)
+		box:SetWidth(440)
+		box:SetChecked(pack.defaultChecked ~= false)
 		boxes[pack.id] = box
 		local words = {}
 		for _, kind in ipairs({"regex", "normal", "lesser"}) do
 			for _, word in ipairs(pack[kind] or {}) do words[#words+1] = word end
 		end
-		local preview = CreateLabel(panel, tconcat(words, "、"), "GameFontHighlightSmall", COLORS.muted)
-		preview:SetWidth(400)
+		local preview = CreateLabel(content, tconcat(words, "、"), "GameFontHighlightSmall", COLORS.muted)
+		preview:SetWidth(420)
 		preview:SetWordWrap(true)
-		preview:SetPoint("TOPLEFT", 38, y-26)
+		preview:SetPoint("TOPLEFT", box, "TOPLEFT", 22, -26)
+		groups[i] = {box=box, preview=preview}
 	end
+	local function Layout()
+		local height = 0
+		for _, group in ipairs(groups) do
+			group.box:ClearAllPoints()
+			group.box:SetPoint("TOPLEFT", 0, -height)
+			local h = group.preview.GetStringHeight and group.preview:GetStringHeight() or 0
+			height = height + 36 + (h > 0 and h or 56)
+		end
+		content:SetHeight(height)
+		local view = sf:GetHeight() or 0
+		limit = max(0, height - (view > 0 and view or 314))
+		bar:SetMinMaxValues(0, limit)
+		bar:SetValue(0)
+		sf:SetVerticalScroll(0)
+		if limit > 0 then bar:Show() else bar:Hide() end
+		Update()
+	end
+	sf:SetScript("OnMouseWheel", function(_, delta)
+		bar:SetValue(max(0, min(limit, bar:GetValue()-delta*32)))
+	end)
+	overlay:SetScript("OnShow", Layout)
+	Layout()
 	return overlay
 end
 
@@ -2193,6 +2248,25 @@ local function BuildLogPage(parent)
 	statusFS:SetJustifyH("RIGHT")
 
 	local customNotice
+	local hint = _G.CreateFrame("Frame", nil, bar2)
+	hint:SetPoint("RIGHT", 0, 0)
+	hint:SetSize(292, 20)
+	hint:EnableMouse(true)
+	hint:SetScript("OnEnter", function(self)
+		if _G.GameTooltip then
+			_G.GameTooltip:SetOwner(self, "ANCHOR_TOP")
+			_G.GameTooltip:SetText(L["SecretHelp"], 1, 1, 1, true)
+			_G.GameTooltip:Show()
+		end
+	end)
+	hint:SetScript("OnLeave", function() if _G.GameTooltip then _G.GameTooltip:Hide() end end)
+	local locked, elapsed = false, 0
+	page:SetScript("OnUpdate", function(_, dt)
+		elapsed = elapsed + dt
+		if elapsed < 1 then return end
+		elapsed = 0
+		if locked ~= B:IsChatLockedDown() then page:Refresh(true) end
+	end)
 	local picker = _G.CreateFrame("Frame", nil, page)
 	picker:SetAllPoints()
 	picker:SetFrameLevel(page:GetFrameLevel()+20)
@@ -2320,13 +2394,16 @@ local function BuildLogPage(parent)
 		for k, p in pairs(pills) do p:SetActive(k == ui.logFilter) end
 		clearBtn:SetDisabledState(counts.all == 0)
 
+		locked = B:IsChatLockedDown()
+		local restricted = locked or C.sessionSecretSkipped > 0
+		if restricted then hint:Show() else hint:Hide() end
 		if customNotice then
 			statusFS:SetTextColor(COLORS.success[1], COLORS.success[2], COLORS.success[3], 1)
 			statusFS:SetText(customNotice)
 			customNotice = nil
 		else
 			statusFS:SetTextColor(COLORS.muted[1], COLORS.muted[2], COLORS.muted[3], 1)
-			statusFS:SetText(format(L["LogLiveStatus"], #entries, counts.all))
+			statusFS:SetText(format(L[restricted and "LogRestricted" or "LogLiveStatus"], #entries, counts.all, C.sessionSecretSkipped))
 		end
 
 		list:SetEmptyText((ui.logSearch ~= "" or ui.logFilter ~= "all") and L["NoSearchMatches"] or L["NoBlockedMessages"])

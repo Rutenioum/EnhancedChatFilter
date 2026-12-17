@@ -26,6 +26,7 @@ local defaults = {
 	ui = {scale = 1},
 	enableSymbolFilter = true,
 	enableSystemFilter = true, enableUIErrorsFilter = true, systemWordList = {},
+	hidePublicInDungeon = false, hidePublicInBattleground = false, instanceHiddenChannels = {},
 	bubbleMode = "city", bubbleCityMigrated = true, language = "auto",
 	enableBlockAutoReply = false, blockAutoReplyText = "",
 	enableEmoteTagFilter = true, emoteTagThreshold = 3,
@@ -409,9 +410,23 @@ B:AddInitScript(function()
 		if C.db[k] == nil then C.db[k] = CopyDefaults(v) end
 	end
 	local db = C.db
-	for _, key in ipairs({"enableBlockAutoReply", "enableEmoteTagFilter", "enableAutoLearn", "enableItemLinkFilter", "enableTradeLinkFilter", "enableSymbolFilter", "enableSystemFilter", "enableUIErrorsFilter", "enableCrossRepeat", "enableMergeRepeat", "enableBurstFilter", "blackWordFilterGroup", "repeatFilterGroup"}) do
+	for _, key in ipairs({"hidePublicInDungeon", "hidePublicInBattleground", "enableBlockAutoReply", "enableEmoteTagFilter", "enableAutoLearn", "enableItemLinkFilter", "enableTradeLinkFilter", "enableSymbolFilter", "enableSystemFilter", "enableUIErrorsFilter", "enableCrossRepeat", "enableMergeRepeat", "enableBurstFilter", "blackWordFilterGroup", "repeatFilterGroup"}) do
 		if type(db[key]) ~= "boolean" then db[key] = defaults[key] end
 	end
+	local saved, seen = {}, {}
+	if type(db.instanceHiddenChannels) == "table" then
+		for _, entry in pairs(db.instanceHiddenChannels) do
+			if type(entry) == "table" and type(entry.frame) == "number" and entry.frame >= 1
+				and entry.frame % 1 == 0 and type(entry.channel) == "string" and entry.channel ~= "" then
+				local key = entry.frame .. ":" .. entry.channel:lower()
+				if not seen[key] then
+					saved[#saved+1] = {frame=entry.frame, channel=entry.channel}
+					seen[key] = true
+				end
+			end
+		end
+	end
+	db.instanceHiddenChannels = saved
 	local function repair(target, template)
 		for k, v in pairs(template) do
 			if type(target[k]) ~= type(v) then target[k] = CopyDefaults(v) end
@@ -550,6 +565,9 @@ function C:SetSetting(key, value)
 		local n = floor(tonumber(value) or 3)
 		if n < 2 then n = 2 elseif n > 5 then n = 5 end
 		C.db.lesserBlackWordThreshold = n
+	elseif key == "hidePublicInDungeon" or key == "hidePublicInBattleground" then
+		C.db[key] = value == true
+		C:RefreshInstancePublicChannels(true)
 	elseif key == "bubbleMode" then
 		if value ~= "off" and value ~= "city" and value ~= "all" then return end
 		if value == C.db.bubbleMode then return end
@@ -573,6 +591,7 @@ function C:SetSetting(key, value)
 end
 
 local GENERAL_FILTER_KEYS = {
+	"hidePublicInDungeon", "hidePublicInBattleground",
 	"enableDND", "enableSymbolFilter", "enableEmoteTagFilter",
 	"enableItemLinkFilter", "enableTradeLinkFilter",
 	"enableCFA", "enableAggressive", "enableMSF", "enableLanguage",
@@ -604,6 +623,7 @@ function C:GetGeneralStats()
 		lesserCount = lesserCount,
 		regexCount = regexCount,
 		blockedCount = C.sessionBlockedCount or 0,
+		secretSkipped = C.sessionSecretSkipped or 0, chatLockedDown = B:IsChatLockedDown(),
 		manualPlayerCount = playerCount,
 		historyCount = C.blockedHistory and #C.blockedHistory or 0,
 	}
@@ -678,15 +698,30 @@ function C:GetKeywordPresets()
 	if not self:IsChineseLocale() then return {} end
 	local tw = B.locale == "zhTW"
 	return {
-		{id="enchant", title=L["PresetEnchant"], lesser=tw
-			and {"附魔","100治療","65法強","十字軍","啟示","恢復","洞察","灼熱"}
-			or {"附魔","100治疗","65法强","十字军","启示","恢复","洞察","灼热"}},
-		{id="lockbox", title=L["PresetLockbox"], lesser=tw
-			and {"恆金寶箱","瑟銀寶箱","秘銀寶箱"} or {"恒金宝箱","瑟银宝箱","秘银宝箱"}},
-		{id="ads", title=L["PresetAds"], regex={tw and "代.+練" or "代.+练"},
-			normal=tw and {"全需","打工已滿","暗矛紅果","點菜","睡袋任務"}
-				or {"全需","打工已满","暗矛红果","点菜","睡袋任务"},
-			lesser={tw and "老闆" or "老板"}},
+		{id="enchant", title=L["PresetEnchant"], defaultChecked=true,
+			normal=tw and {"平價附魔","活人附魔"}
+				or {"平价附魔","活人附魔"},
+			lesser=tw and {"附魔","100治療","150法力","150生命","65法傷","65法強","十字軍","啟示","恢復","洞察","灼熱","全圖紙","附魔武器","治療強度","代工"}
+				or {"附魔","100治疗","150法力","150生命","65法伤","65法强","十字军","启示","恢复","洞察","灼热","全图纸","附魔武器","治疗强度","代工"},
+		},
+		{id="lockbox", title=L["PresetLockbox"], defaultChecked=true,
+			normal=tw and {"幫開箱","收各種箱","人在秒收"}
+				or {"帮开箱","收各种箱","人在秒收"},
+			lesser=tw and {"恆金","瑟銀","秘銀","採集","高價收","貨到付款","低價出"}
+				or {"恒金","瑟银","秘银","采集","高价收","货到付款","低价出"},
+		},
+		{id="ads", title=L["PresetAds"], defaultChecked=true,
+			regex=tw and {"代.+練"}
+				or {"代.+练"},
+			normal=tw and {"全需","打工到位","打工已滿","點菜","睡袋任務","紅果隊","野外睡袋","包畢業","帶刷","躺屍","出租自己","FS大水","採蓮","包JJ"}
+				or {"全需","打工到位","打工已满","点菜","睡袋任务","红果队","野外睡袋","包毕业","带刷","躺尸","出租自己","FS大水","采莲","包JJ"},
+			lesser=tw and {"VX","大哥","效率","歡迎諮詢","消費","現貨","老闆","工作室","包教"}
+				or {"VX","大哥","效率","欢迎咨询","消费","现货","老板","工作室","包教"},
+		},
+		{id="guild", title=L["PresetGuild"], defaultChecked=false,
+			normal=tw and {"入會私聊","諮詢入會","歡迎小號","氣氛和諧","和諧友愛","招新","收新","招各種"}
+				or {"入会私聊","咨询入会","欢迎小号","气氛和谐","和谐友爱","招新","收新","招各种"},
+		},
 	}
 end
 
@@ -696,7 +731,7 @@ function C:ImportKeywordPresets(packIds)
 		if type(key) == "number" then selected[value] = true else selected[key] = value end
 	end
 	for _, pack in ipairs(self:GetKeywordPresets()) do
-		if not packIds or selected[pack.id] then
+		if (not packIds and pack.defaultChecked ~= false) or selected[pack.id] then
 			for _, kind in ipairs({"regex", "normal", "lesser"}) do
 				for _, word in ipairs(pack[kind] or {}) do
 					local key = kind == "regex" and word or word:upper()
@@ -1131,6 +1166,7 @@ C.filterErrorCount = 0
 function C:IsPaused() return self.paused end
 function C:SetPaused(value)
 	self.paused = not not value
+	self:RefreshInstancePublicChannels()
 	self.filterErrorCount = 0
 	if self.OnConfigChanged then pcall(self.OnConfigChanged, self, "paused") end
 end

@@ -433,12 +433,12 @@ local function ECFfilter(event,msg,player,flags,isExempt,isTrusted,guid,channelI
 	local Event, group = chatEvents[event], EVENT_CHANNEL_GROUP[event]
 	-- don't filter player/system/GM/DEV
 	-- player == "" in local defense channel
-	if player == playerName or player == "" or flags == "GM" or flags == "DEV" then return end
+	if (player and player == playerName) or player == "" or flags == "GM" or flags == "DEV" then return end
 
 	local filterString, msgLine, tooManyMarkers, emoteCount = NormalizeMessage(msg)
 
 	local db = C.db
-	local learn = db.enableAutoLearn and Event <= 3 and not isTrusted and type(guid) == "string"
+	local learn = player and db.enableAutoLearn and Event <= 3 and not isTrusted and type(guid) == "string"
 		and guid ~= "" and B:IsReadable(channelIndex) and not C:IsPlayerAutoLearnWhitelisted(player)
 	local now
 	if learn then
@@ -464,7 +464,7 @@ local function ECFfilter(event,msg,player,flags,isExempt,isTrusted,guid,channelI
 		local blocked, score = B.Learner:ShouldBlock(guid, player, now)
 		if blocked then return msgLine, format(L["ReasonAutoLearnFmt"], score), "autoLearn" end
 	end
-	if db.enableAggressive and Event <= 3 and not isTrusted then
+	if player and db.enableAggressive and Event <= 3 and not isTrusted then
 		if blockedPlayers[player] >= 3 then
 			return msgLine, L["ReasonBlockedPlayer"], "aggressive"
 		elseif blockedMsgs[msgLine] >= 3 then
@@ -475,7 +475,7 @@ local function ECFfilter(event,msg,player,flags,isExempt,isTrusted,guid,channelI
 	end
 
 	-- DND and auto-reply
-	if db.enableDND and ((Event <= 3 and flags == "DND") or Event == 5) and not isExempt then return msgLine, L["ReasonDND"], "dnd" end
+	if db.enableDND and (player or flags) and ((Event <= 3 and flags == "DND") or Event == 5) and not isExempt then return msgLine, L["ReasonDND"], "dnd" end
 
 	-- blackWord Filter
 	if C:IsChannelRuleEnabled(group, "keyword") and not isExempt then
@@ -513,7 +513,7 @@ local function ECFfilter(event,msg,player,flags,isExempt,isTrusted,guid,channelI
 		end
 	end
 
-	if isExempt or not C:IsChannelRuleEnabled(group, "repeat") then return end
+	if not player or isExempt or not C:IsChannelRuleEnabled(group, "repeat") then return end
 	local public = event == "CHAT_MSG_CHANNEL" or event == "CHAT_MSG_SAY" or event == "CHAT_MSG_YELL"
 	local dedupLine, collapsed = msgLine, nil
 	if public and db.enableMergeRepeat then
@@ -744,54 +744,182 @@ local function ReplyToBlockedWhisper(target)
 	send(text, "WHISPER", nil, target)
 end
 
-local prevLineID, prevEvent, filterResult, filterRewrittenMsg
-local function RunPreECFfilter(self, event, msg, ...)
-	local player, language, _, _, flags, _, channelIndex, _, _, lineID, guid = ...
-	if not B:IsReadable(msg, player, language, flags, lineID, guid) then return end
-	-- With multiple chat tabs one msg can trigger filters multiple times and repeatFilter will return wrong result
-	if not lineID or lineID ~= prevLineID or event ~= prevEvent then
-		prevLineID, prevEvent, filterResult, filterRewrittenMsg = lineID, event, nil, nil
+local function InstanceType(api)
+	if not api then return end
+	local ok, _, kind = pcall(api)
+	if ok and B:IsReadable(kind) and type(kind) == "string" then return kind end
+end
 
-		-- Match the original realm-qualified name before shortening it for the log.
+local function CurrentInstanceKind()
+	local kind = InstanceType(GetInstanceInfo) or InstanceType(IsInInstance)
+	if kind == "party" or kind == "raid" then return "dungeon" end
+	if kind == "pvp" then return "battleground" end
+	return "none"
+end
+
+local publicNames = {"世界","交易","综合","綜合","寻求组队","尋求組隊","大脚","大腳",
+	"world","trade","general","lookingforgroup","lfg"}
+local function IsManagedPublicChannel(name)
+	if type(name) ~= "string" then return false end
+	name = name:gsub("^%s*%d+%.%s*", ""):lower()
+	for _, word in ipairs(publicNames) do
+		if name:find(word, 1, true) then return true end
+	end
+	return false
+end
+
+local function ChangeChannel(index, name, restore)
+	local function Try(api, target)
+		if not api or not target then return false end
+		local ok, result = pcall(api, target, name)
+		return ok and B:IsReadable(result) and result ~= false
+	end
+	if restore then
+		return Try(ChatFrame_AddChannel, _G["ChatFrame"..index]) or Try(AddChatWindowChannel, index)
+	end
+	return Try(ChatFrame_RemoveChannel, _G["ChatFrame"..index]) or Try(RemoveChatWindowChannel, index)
+end
+
+local function HideInstanceChannels(saved)
+	if not GetChatWindowChannels then return end
+	local seen = {}
+	for _, entry in ipairs(saved) do seen[entry.frame..":"..entry.channel:lower()] = true end
+	local function Scan(index, ok, ...)
+		if not ok then return end
+		for i = 1, select("#", ...) do
+			local name = select(i, ...)
+			if B:IsReadable(name) and IsManagedPublicChannel(name) and ChangeChannel(index, name, false) then
+				local key = index..":"..name:lower()
+				if not seen[key] then
+					saved[#saved+1] = {frame=index, channel=name}
+					seen[key] = true
+				end
+			end
+		end
+	end
+	for index = 1, NUM_CHAT_WINDOWS or 10 do Scan(index, pcall(GetChatWindowChannels, index)) end
+end
+
+function C:RestoreInstanceChannels()
+	local saved = self.db.instanceHiddenChannels
+	for i = #saved, 1, -1 do
+		local entry = saved[i]
+		if ChangeChannel(entry.frame, entry.channel, true) then table.remove(saved, i) end
+	end
+	self.instancePublicHidden = false
+end
+
+function C:RefreshInstancePublicChannels()
+	local kind, previous = CurrentInstanceKind(), self.instancePublicHidden
+	local hide = not self:IsPaused() and ((kind == "dungeon" and self.db.hidePublicInDungeon)
+		or (kind == "battleground" and self.db.hidePublicInBattleground))
+	self.instanceKind = kind
+	self.instancePublicHidden = hide
+	local saved = self.db.instanceHiddenChannels
+	if hide then
+		HideInstanceChannels(saved)
+	elseif #saved > 0 then
+		self:RestoreInstanceChannels()
+	end
+	if hide and not previous then
+		print("|cffff9933ECF|r", L[kind == "dungeon" and "DungeonHidden" or "BattlegroundHidden"])
+	elseif previous and not hide then
+		print("|cffff9933ECF|r", L[#saved == 0 and "ChannelsRestored" or "ChannelsPending"])
+	end
+	if self.OnInstanceChannelsChanged then pcall(self.OnInstanceChannelsChanged, self) end
+end
+
+local function RefreshChannels() C:RefreshInstancePublicChannels() end
+B:AddEventScript("PLAYER_ENTERING_WORLD", RefreshChannels)
+B:AddEventScript("ZONE_CHANGED_NEW_AREA", RefreshChannels)
+B:AddEventScript("PLAYER_LOGOUT", function() C:RestoreInstanceChannels() end)
+
+local prevLineID, prevEvent, filterResult, filterRewrittenMsg
+C.sessionSecretSkipped = 0
+local lastSecretTick, lastSecretEvent
+local function RecordSecretSkipped(event, lineReadable)
+	-- Readable IDs have already passed the normal multi-window cache.
+	if not lineReadable then
+		local tick = GetTime()
+		if tick == lastSecretTick and event == lastSecretEvent then return end
+		lastSecretTick, lastSecretEvent = tick, event
+	end
+	C.sessionSecretSkipped = C.sessionSecretSkipped + 1
+	if C.OnBlockedHistoryUpdated then pcall(C.OnBlockedHistoryUpdated, C) end
+end
+
+local function EvaluateChat(event, msg, lineReadable, player, language, _, _, flags, _, channelIndex, _, _, _, guid)
+	if not B:IsReadable(flags) then flags = nil end
+	if not B:IsReadable(guid) then guid = nil end
+	if not B:IsReadable(channelIndex) then channelIndex = nil end
+	local readable = B:IsReadable(msg)
+	if B:IsReadable(player) then
 		local manual = player ~= "" and flags ~= "GM" and flags ~= "DEV" and C:IsPlayerManuallyBlocked(player)
 		player = Ambiguate(player, "none")
 		if manual and player ~= playerName then
 			if event == "CHAT_MSG_WHISPER" and C.db.enableBlockAutoReply == true then
 				pcall(ReplyToBlockedWhisper, player)
 			end
-			filterResult = true
-			RecordBlockedHistory(player, guid, msg, event, L["ReasonManualBlockedPlayer"], "manualPlayer")
+			RecordBlockedHistory(player, guid, readable and msg or L["SecretMsgPlaceholder"], event,
+				L["ReasonManualBlockedPlayer"], "manualPlayer")
 			return true
-		end
-		if not availableLanguages[language] and C.db.enableLanguage then
-			filterResult = true
-			RecordBlockedHistory(player, guid, msg, event, L["ReasonLanguage"], "language")
-			return true
-		end
-
-		local friend, guild, group
-		if guid and guid ~= "" then
-			friend = C_BattleNet_GetGameAccountInfoByGUID(guid) or C_FriendList_IsFriend(guid)
-			guild, group = IsGuildMember(guid), IsGUIDInGroup(guid)
-		end
-		local isTrusted = friend or guild or group
-		local ex = C.db.exemptions
-		local exempt = (ex.friends and friend) or (ex.guild and guild) or (ex.group and group)
-		local result, reason, reasonType, keys, collapsed = ECFfilter(event,msg,player,flags,exempt,isTrusted,guid,channelIndex)
-		filterResult = result
-		if result then
-			if not isTrusted and reasonType ~= "autoLearn" then
-				blockedPlayers[player] = blockedPlayers[player] + 1
-				blockedMsgs[result] = blockedMsgs[result] + 1
-			end
-			RecordBlockedHistory(player, guid, msg, event, reason, reasonType, keys)
-		elseif collapsed then
-			filterRewrittenMsg = L["MergeRepeatPrefix"] .. collapsed
 		end
 	else
-		-- Cached callbacks are not new attempts, even after a failed first pass.
+		player = nil
+	end
+	if not readable then
+		RecordSecretSkipped(event, lineReadable)
+		return
+	end
+	if not player and guid and guid ~= "" and UnitGUID then
+		local ok, own = pcall(UnitGUID, "player")
+		if ok and B:IsReadable(own) and guid == own then return end
+	end
+	if player and C.db.enableLanguage and B:IsReadable(language) and not availableLanguages[language] then
+		RecordBlockedHistory(player, guid, msg, event, L["ReasonLanguage"], "language")
+		return true
+	end
+
+	local friend, guild, group
+	if guid and guid ~= "" then
+		friend = C_BattleNet_GetGameAccountInfoByGUID(guid) or C_FriendList_IsFriend(guid)
+		guild, group = IsGuildMember(guid), IsGUIDInGroup(guid)
+	end
+	local isTrusted = friend or guild or group
+	local ex = C.db.exemptions
+	local exempt = (ex.friends and friend) or (ex.guild and guild) or (ex.group and group)
+	local result, reason, reasonType, keys, collapsed = ECFfilter(event,msg,player,flags,exempt,isTrusted,guid,channelIndex)
+	if result then
+		if player and not isTrusted and reasonType ~= "autoLearn" then
+			blockedPlayers[player] = blockedPlayers[player] + 1
+			blockedMsgs[result] = blockedMsgs[result] + 1
+		end
+		RecordBlockedHistory(player or L["SecretPlayerPlaceholder"], guid, msg, event, reason, reasonType, keys)
+		return true
+	elseif collapsed then
+		return false, L["MergeRepeatPrefix"] .. collapsed
+	end
+end
+
+local function RunPreECFfilter(self, event, msg, ...)
+	if C.instancePublicHidden and event == "CHAT_MSG_CHANNEL" then
+		local base, channel, display = select(8, ...), select(4, ...), select(3, ...)
+		if not B:IsReadable(base, channel, display) or IsManagedPublicChannel(base)
+			or IsManagedPublicChannel(channel) or IsManagedPublicChannel(display) then
+			return true
+		end
+	end
+	local lineID = select(10, ...)
+	local lineReadable = B:IsReadable(lineID)
+	if not lineReadable or not lineID then
+		return EvaluateChat(event, msg, lineReadable, ...)
+	end
+	if lineID == prevLineID and event == prevEvent then
 		return filterResult, filterRewrittenMsg, true
 	end
+	-- Reserve a fail-open result in case evaluation raises on the first window.
+	prevLineID, prevEvent, filterResult, filterRewrittenMsg = lineID, event, nil, nil
+	filterResult, filterRewrittenMsg = EvaluateChat(event, msg, lineReadable, ...)
 	return filterResult, filterRewrittenMsg
 end
 
@@ -805,7 +933,6 @@ local function PreECFfilter(self, event, msg, ...)
 	if C:IsPaused() then return end
 	local ok, block, rewritten, cached = pcall(RunPreECFfilter, self, event, msg, ...)
 	if not ok then
-		filterResult, filterRewrittenMsg = nil, nil
 		C.filterErrorCount = C.filterErrorCount + 1
 		if C.filterErrorCount == 1 then pcall(ReportFilterError, block) end
 		if C.filterErrorCount >= MAX_FILTER_ERRORS then
@@ -1089,6 +1216,7 @@ end
 B:AddInitScript(function()
 	ReadBubbleSetting()
 	UpdateZone()
+	RefreshChannels()
 	if UIErrorsFrame and UIErrorsFrame.AddMessage then
 		local original = UIErrorsFrame.AddMessage
 		UIErrorsFrame.AddMessage = function(frame, text, ...)

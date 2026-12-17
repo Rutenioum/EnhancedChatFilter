@@ -160,7 +160,7 @@ local function setup(modern, saved, noLibs, failRegistration, withUI, locale, re
  env.C_AddOns = {
   GetAddOnMetadata = function(_, field)
    if field == 'Title' then return 'EnhancedChatFilter Forever' end
-   if field == 'Version' then return '1.5.0' end
+   if field == 'Version' then return '1.5.1' end
   end,
  }
  env.C_CVar = {GetCVar = function(key)
@@ -308,7 +308,17 @@ end)
 test('history capped at 500 and clear works',function() local c,chat=setup(); c.db.blackWordList.SPAM={}; for i=1,501 do chat('CHAT_MSG_CHANNEL','spam',i) end; assert(#c.blockedHistory==500); local all=c:GetFilteredHistory('all',''); assert(#all==500); c:ClearBlockedHistory(); assert(#c.blockedHistory==0) end)
 test('logout retains filter history',function() local c,chat,env,_,_,fire=setup(); c.db.blackWordList.SPAM={}; chat('CHAT_MSG_CHANNEL','spam',1); fire('PLAYER_LOGOUT'); assert(env.ecfDB==c.db); assert(c.db.blockedPlayers.Realm.Other==1) end)
 test('all chat paths pass secret text',function() local _,chat=setup(); for _,e in ipairs({'CHAT_MSG_MONSTER_SAY','CHAT_MSG_SYSTEM','CHAT_MSG_ACHIEVEMENT','CHAT_MSG_LOOT','CHAT_MSG_CURRENCY'}) do assert(not chat(e,{secret=true},1)) end end)
-test('secret sender and GUID pass',function() local c,chat=setup(); c.db.blackWordList.SPAM={}; assert(not chat('CHAT_MSG_CHANNEL','spam',1,nil,{secret=true})); assert(not chat('CHAT_MSG_CHANNEL','spam',2,{secret=true})); assert(#c.blockedHistory==0) end)
+test('restricted sender and GUID still allow content filtering',function()
+ local c,chat,env=setup()
+ local secret={secret=true}
+ c.db.blackWordList.SPAM={}
+ assert(chat('CHAT_MSG_CHANNEL','spam',1,nil,secret))
+ assert(c.blockedHistory[1].player=='[受限玩家]')
+ assert(chat('CHAT_MSG_CHANNEL','spam',2,secret))
+ env.UnitGUID=function() return 'self' end
+ assert(not chat('CHAT_MSG_CHANNEL','spam',3,'self',secret))
+ assert(#c.blockedHistory==2 and c.sessionSecretSkipped==0)
+end)
 test('guild achievement takes priority and duplicates merge',function() local _,chat,_,timers,out=setup(); local msg='|Hachievement:123|h[ach]|h'; chat('CHAT_MSG_ACHIEVEMENT',msg,1); chat('CHAT_MSG_GUILD_ACHIEVEMENT',msg,2); chat('CHAT_MSG_GUILD_ACHIEVEMENT',msg,2); assert(#timers==1); timers[1](); assert(#out==1) end)
 test('history strips named epic color',function()
  local c=setup()
@@ -508,8 +518,8 @@ end)
 test('display name and SemVer version formatting', function()
  local c = setup()
  assert(c:GetDisplayName() == 'EnhancedChatFilter Forever')
- assert(c:GetVersion() == '1.5.0')
- assert(c:FormatVersion() == 'v1.5.0')
+ assert(c:GetVersion() == '1.5.1')
+ assert(c:FormatVersion() == 'v1.5.1')
 end)
 test('enUS acts as default fallback locale on English clients', function()
  local _,_,_,_,_,_,b=setup(false,nil,false,false,true,'enUS')
@@ -1391,13 +1401,16 @@ test('Chinese packs validate, preserve disabled words and skip duplicates',funct
   local c=setup(false,nil,false,false,true,locale)
   c.db.blackWordList['附魔']={disabled=true,count=9}
   local added,skipped=c:ImportKeywordPresets({'enchant'})
-  assert(added==7 and skipped==1)
+  assert(added==16 and skipped==1)
   added,skipped=c:ImportKeywordPresets()
-  assert(added==10 and skipped==8)
+  assert(added==34 and skipped==17)
   assert(c.db.blackWordList['附魔'].disabled and c.db.blackWordList['附魔'].count==9 and not c.db.blackWordList['附魔'].lesser)
   assert(c.db.blackWordList[locale=='zhCN' and '代.+练' or '代.+練'].regex)
   added,skipped=c:ImportKeywordPresets()
-  assert(added==0 and skipped==18)
+  assert(added==0 and skipped==51)
+  local packs=c:GetKeywordPresets()
+  assert(#packs==4 and packs[4].id=='guild' and packs[4].defaultChecked==false)
+  assert(c:ImportKeywordPresets({guild=true})==8 and c:GetGeneralStats().keywordCount==59)
  end
 end)
 
@@ -1422,7 +1435,7 @@ test('new tabs, menu commands and localized preset controls',function()
   else
    assert(click(locale=='zhCN' and '常用预设' or '常用預設'))
    assert(click(locale=='zhCN' and '合并导入' or '合併匯入'))
-   assert(c:GetGeneralStats().keywordCount==18)
+   assert(c:GetGeneralStats().keywordCount==51)
   end
   c:HandleSlashCommand('faq')
   assert(click('FAQ'))
@@ -1933,15 +1946,15 @@ test('overview stats, log shortcut and language selection',function()
  c:AddBlackWord('hello')
  assert(c:ShowUI('general'))
  local old=c:GetGeneralStats()
- assert(old.totalFilters==17)
+ assert(old.totalFilters==19)
  local function label(text)
   for _,v in ipairs(env.labels) do if v:GetText()==text then return v end end
   error('missing '..text)
  end
  label('关键词：1 条')
- local filter=label('已启用过滤：'..old.enabledFilters..' / 17')
+ local filter=label('已启用过滤：'..old.enabledFilters..' / 19')
  c:SetSetting('enableEmoteTagFilter',false)
- assert(filter:GetText()=='已启用过滤：'..(old.enabledFilters-1)..' / 17')
+ assert(filter:GetText()=='已启用过滤：'..(old.enabledFilters-1)..' / 19')
  local notice
  env.print=function(t) notice=t end
  local lang=clickWidget(env,'自动（简体中文）  ›')
@@ -2225,6 +2238,152 @@ test('English toolbar geometry and eight full keyword rows',function()
  check('Repeat(0)',88)
  local other=check('Other(0)',82)
  assert(other._point[2]+other:GetWidth()==440)
+end)
+
+test('secret skips deduplicate by readable ID or tick and preserve cached results',function()
+ local c,chat,env=setup()
+ local s={secret=true}
+ for i=1,2 do assert(not chat('CHAT_MSG_CHANNEL',s,1,s,s)) end
+ assert(c.sessionSecretSkipped==1)
+ for i=1,2 do assert(not chat('CHAT_MSG_CHANNEL',s,s,s,s)) end
+ env.now=101
+ assert(not chat('CHAT_MSG_CHANNEL',s,s))
+ assert(c:GetGeneralStats().secretSkipped==3 and #c.blockedHistory==0)
+ assert(chat('CHAT_MSG_CHANNEL','{rt1}{rt2}',2))
+ assert(not chat('CHAT_MSG_CHANNEL',s,s))
+ assert(chat('CHAT_MSG_CHANNEL','{rt1}{rt2}',2))
+ assert(#c.blockedHistory==1 and c.filterErrorCount==0)
+end)
+
+test('secret whisper body is never retained and manual reply fires once',function()
+ local c,chat,env=setup()
+ local sent,s=0,{secret=true}
+ env.C_ChatInfo={SendChatMessage=function() sent=sent+1 end}
+ c:AddManualBlockedPlayer('Other')
+ c:SetSetting('enableBlockAutoReply',true)
+ c:SetSetting('blockAutoReplyText','busy')
+ for i=1,2 do assert(chat('CHAT_MSG_WHISPER',s,1,s)) end
+ assert(sent==1 and #c.blockedHistory==1 and c.sessionSecretSkipped==0)
+ assert(c.blockedHistory[1].msg=='[受限消息]' and c.blockedHistory[1].player=='Other')
+ for _,v in pairs(c.blockedHistory[1]) do assert(v~=s) end
+end)
+
+test('anonymous messages run only content checks and skip repeat or learning',function()
+ local c,chat,env,_,_,_,base=setup()
+ local s={secret=true}
+ base.Learner.Observe=function() error('anonymous learning') end
+ for i,msg in ipairs({'{rt1}{rt8}','{laugh}{laugh}{laugh}',('|Hitem:3|h[C]|h'):rep(3),('|Henchant:1|h[A]|h'):rep(3)}) do
+  assert(chat('CHAT_MSG_CHANNEL',msg,i,nil,s),msg)
+ end
+ for i=5,12 do
+  assert(not chat('CHAT_MSG_CHANNEL','sample repeated text',i,nil,s) and c.filterErrorCount==0)
+ end
+ assert(#c.blockedHistory==4)
+end)
+
+test('restricted auxiliaries skip language but keep keyword matching',function()
+ local c,_,env=setup()
+ local s={secret=true}
+ c.db.enableLanguage=true
+ c:AddBlackWord('sale')
+ local f=env.filters.CHAT_MSG_CHANNEL
+ assert(f({},'CHAT_MSG_CHANNEL','sale','Other',s,'','',s,0,s,'',0,s,s))
+ assert(c.blockedHistory[1].reasonType=='keyword')
+ assert(not f({},'CHAT_MSG_CHANNEL','ordinary','Other',s,'','',s,0,s,'',0,2,s))
+ assert(c.filterErrorCount==0)
+end)
+
+test('lockdown status handles unavailable, restricted and failing APIs',function()
+ local c,chat,env=setup()
+ local s={secret=true}
+ assert(not c:GetGeneralStats().chatLockedDown)
+ env.C_ChatInfo={InChatMessagingLockdown=function() return s end}
+ assert(not c:GetGeneralStats().chatLockedDown)
+ env.C_ChatInfo.InChatMessagingLockdown=function() error('unavailable') end
+ assert(not c:GetGeneralStats().chatLockedDown)
+ env.C_ChatInfo.InChatMessagingLockdown=function() return true end
+ assert(c:GetGeneralStats().chatLockedDown)
+ chat('CHAT_MSG_CHANNEL',s,1)
+ assert(c:ShowUI('log'))
+ for _,v in ipairs(env.labels) do if (v:GetText() or ''):find('受限跳过 1') then return end end
+ error('missing restriction status')
+end)
+
+test('public channels follow instance settings and original windows',function()
+ local c,chat,env,_,out,fire=setup()
+ local kind='party'
+ local removed,added={},{}
+ env.GetInstanceInfo=function() return 'zone',kind end
+ env.NUM_CHAT_WINDOWS=2
+ env.ChatFrame1={id=1}
+ env.ChatFrame2={id=2}
+ env.GetChatWindowChannels=function(i)
+  if i==1 then return '4. 大脚世界频道',1,'Private',2,'Trade',3 end
+  return 'Trade',1,'綜合',2,{secret=true}
+ end
+ env.ChatFrame_RemoveChannel=function(frame,name) removed[frame.id..name]=true end
+ env.ChatFrame_AddChannel=function(frame,name)
+  assert(removed[frame.id..name])
+  added[#added+1]=frame.id..name
+ end
+ fire('PLAYER_ENTERING_WORLD')
+ assert(not c.db.hidePublicInDungeon and not c.db.hidePublicInBattleground and not next(removed))
+ c:SetSetting('hidePublicInDungeon',true)
+ local saved=c.db.instanceHiddenChannels
+ assert(#saved==4 and not removed['1Private'])
+ local n=#out
+ fire('ZONE_CHANGED_NEW_AREA')
+ assert(#saved==4 and #out==n)
+ local function check(base,channel)
+  return env.filters.CHAT_MSG_CHANNEL({},'CHAT_MSG_CHANNEL','text','Other','Common','',channel,'',0,0,base,0,12,'g')
+ end
+ assert(check('World','') and check('','LFG') and check({secret=true},''))
+ assert(not check('Private','Private'))
+ for i,event in ipairs({'PARTY','RAID','INSTANCE_CHAT','GUILD','WHISPER','SAY','YELL'}) do
+  local e='CHAT_MSG_'..event
+  if env.filters[e] then assert(not chat(e,'message '..event,i,'guid'..i,'Other'..i),e) end
+ end
+ c:SetPaused(true)
+ assert(#added==4 and #saved==0 and not check('Trade',''))
+ c:SetPaused(false)
+ assert(#saved==4)
+ kind='raid'
+ fire('PLAYER_ENTERING_WORLD')
+ assert(#saved==4)
+ kind='pvp'
+ fire('ZONE_CHANGED_NEW_AREA')
+ assert(#saved==0 and #added==8)
+ c:SetSetting('hidePublicInBattleground',true)
+ assert(#saved==4)
+ c:SetSetting('hidePublicInBattleground',false)
+ assert(#saved==0)
+ c:SetSetting('hidePublicInBattleground',true)
+ fire('PLAYER_LOGOUT')
+ assert(#saved==0 and #added==16)
+end)
+
+test('saved subscriptions survive failed restores and retry outdoors',function()
+ local c,_,env,_,_,fire=setup(false,{hidePublicInDungeon=1,instanceHiddenChannels={
+  {frame=2,channel='General'},{frame=2,channel='General'},false,{frame=0,channel='X'},{frame=1,channel=''}}})
+ local saved=c.db.instanceHiddenChannels
+ assert(not c.db.hidePublicInDungeon and #saved==1)
+ env.AddChatWindowChannel=function() return false end
+ fire('PLAYER_ENTERING_WORLD')
+ assert(#saved==1)
+ env.AddChatWindowChannel=function(index,name) assert(index==2 and name=='General') end
+ fire('PLAYER_ENTERING_WORLD')
+ assert(#saved==0)
+ env.NUM_CHAT_WINDOWS=2
+ env.GetInstanceInfo=function() error('missing') end
+ env.IsInInstance=function() return true,'party' end
+ env.GetChatWindowChannels=function(index) if index==2 then return 'LookingForGroup' end end
+ env.RemoveChatWindowChannel=function(i,name) assert(i==2 and name=='LookingForGroup') end
+ c:SetSetting('hidePublicInDungeon',true)
+ assert(#saved==1)
+ env.IsInInstance=function() return true,'arena' end
+ env.AddChatWindowChannel=function(i,name) assert(i==2 and name=='LookingForGroup') end
+ fire('ZONE_CHANGED_NEW_AREA')
+ assert(#saved==0 and not c.instancePublicHidden)
 end)
 
 print(string.format('%d/%d passed',total-failures,total))

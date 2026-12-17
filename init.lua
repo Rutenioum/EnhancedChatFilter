@@ -28,7 +28,14 @@ setmetatable(ecf[2], {__index=function(_, key)
 	return key
 end})
 
--- Restricted chat values must be left to Blizzard's normal chat display.
+-- Lockdown is a UI hint. Each chat field still needs its own readability check.
+function B:IsChatLockedDown()
+	local check = C_ChatInfo and C_ChatInfo.InChatMessagingLockdown
+	if not check then return false end
+	local ok, locked = pcall(check)
+	return ok and self:IsReadable(locked) and locked == true
+end
+
 function B:IsReadable(...)
 	if not issecretvalue then return true end
 	for i = 1, select("#", ...) do
