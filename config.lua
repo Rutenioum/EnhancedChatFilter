@@ -27,7 +27,8 @@ local defaults = {
 	enableSymbolFilter = true,
 	enableSystemFilter = true, enableUIErrorsFilter = true, systemWordList = {},
 	hidePublicInDungeon = false, hidePublicInBattleground = false, instanceHiddenChannels = {},
-	bubbleMode = "city", bubbleCityMigrated = true, language = "auto",
+	enableCityAdFilter = true, enableRestBuffFilter = false, allowChannelList = {}, allowWordList = {},
+	bubbleMode = "smart", bubbleCityMigrated = true, language = "auto",
 	enableBlockAutoReply = false, blockAutoReplyText = "",
 	enableEmoteTagFilter = true, emoteTagThreshold = 3,
 	enableCrossRepeat = false, crossRepeatWindow = 15,
@@ -126,10 +127,74 @@ B:AddEventScript("GET_ITEM_INFO_RECEIVED", function(self, _, id)
 end)
 
 -- Make sure that blackWord won't be filtered by filterCharList and utf-8 list
-local function CheckBlacklist(blackWord, isRegex)
+local function CheckSingleWord(blackWord, isRegex)
 	local newWord = B.utf8replace(blackWord)
 	if not isRegex then newWord = newWord:gsub(B.RegexCharList, "") end
 	if newWord ~= blackWord or blackWord == "" then return true end
+end
+
+local function ParseKeyword(word, regex)
+	if regex then
+		if not CheckSingleWord((word:gsub("&","A"):gsub("＆","A")), true) and pcall(string.find, "", word) then return word end
+	elseif word:find("&",1,true) or word:find("＆",1,true) then
+		local parts, seen = {}, {}
+		for part in (word:gsub("＆","&").."&"):gmatch("(.-)&") do
+			part = Trim(part):upper()
+			if CheckSingleWord(part) then return end
+			if not seen[part] then parts[#parts+1], seen[part] = part, true end
+		end
+		if #parts >= 2 then return table.concat(parts,"&"), true end
+	elseif not CheckSingleWord(word) then
+		return word:upper()
+	end
+end
+
+local function ChannelName(name)
+	return Trim((name:gsub("^%s*%d+%.%s*", "")))
+end
+
+local function ParseAllow(text, channels)
+	local list = {}
+	for raw in text:gsub("，",","):gsub("；",";"):gmatch("[^,;\r\n]+") do
+		local value = channels and ChannelName(raw) or Trim(raw)
+		local key = channels and value:lower() or B.SmartRules.Clean(value)
+		if key ~= "" then list[key] = value end
+	end
+	return list
+end
+
+local function AllowText(list)
+	local values = {}
+	if type(list) == "table" then
+		for _, value in pairs(list) do
+			if type(value) == "string" then values[#values+1] = value end
+		end
+	end
+	table.sort(values)
+	return table.concat(values, ", ")
+end
+
+function C:GetAllowChannelsText() return AllowText(self.db.allowChannelList) end
+function C:GetAllowWordsText() return AllowText(self.db.allowWordList) end
+function C:SetAllowChannelsFromText(text)
+	self.db.allowChannelList = ParseAllow(text, true)
+	self:RefreshInstancePublicChannels()
+end
+function C:SetAllowWordsFromText(text) self.db.allowWordList = ParseAllow(text) end
+function C:GetAllowWordCount()
+	local n = 0
+	for _ in pairs(self.db.allowWordList) do n = n+1 end
+	return n
+end
+function C:IsChannelAllowed(name)
+	if not B:IsReadable(name) or type(name) ~= "string" then return false end
+	return self.db.allowChannelList[ChannelName(name):lower()] ~= nil
+end
+function C:MatchesAllowWord(line)
+	for word in pairs(self.db.allowWordList) do
+		if line:find(word, 1, true) then return true end
+	end
+	return false
 end
 
 local function RefreshKeywordCleanupFlag()
@@ -410,7 +475,7 @@ B:AddInitScript(function()
 		if C.db[k] == nil then C.db[k] = CopyDefaults(v) end
 	end
 	local db = C.db
-	for _, key in ipairs({"hidePublicInDungeon", "hidePublicInBattleground", "enableBlockAutoReply", "enableEmoteTagFilter", "enableAutoLearn", "enableItemLinkFilter", "enableTradeLinkFilter", "enableSymbolFilter", "enableSystemFilter", "enableUIErrorsFilter", "enableCrossRepeat", "enableMergeRepeat", "enableBurstFilter", "blackWordFilterGroup", "repeatFilterGroup"}) do
+	for _, key in ipairs({"enableCityAdFilter", "enableRestBuffFilter", "hidePublicInDungeon", "hidePublicInBattleground", "enableBlockAutoReply", "enableEmoteTagFilter", "enableAutoLearn", "enableItemLinkFilter", "enableTradeLinkFilter", "enableSymbolFilter", "enableSystemFilter", "enableUIErrorsFilter", "enableCrossRepeat", "enableMergeRepeat", "enableBurstFilter", "blackWordFilterGroup", "repeatFilterGroup"}) do
 		if type(db[key]) ~= "boolean" then db[key] = defaults[key] end
 	end
 	local saved, seen = {}, {}
@@ -427,6 +492,8 @@ B:AddInitScript(function()
 		end
 	end
 	db.instanceHiddenChannels = saved
+	db.allowChannelList = ParseAllow(C:GetAllowChannelsText(), true)
+	db.allowWordList = ParseAllow(C:GetAllowWordsText())
 	local function repair(target, template)
 		for k, v in pairs(template) do
 			if type(target[k]) ~= type(v) then target[k] = CopyDefaults(v) end
@@ -452,7 +519,7 @@ B:AddInitScript(function()
 	for word, enabled in pairs(db.systemWordList) do
 		if type(word) ~= "string" or Trim(word) == "" or enabled ~= true then db.systemWordList[word] = nil end
 	end
-	if migrateBubble or (db.bubbleMode ~= "off" and db.bubbleMode ~= "city" and db.bubbleMode ~= "all") then
+	if migrateBubble or (db.bubbleMode ~= "smart" and db.bubbleMode ~= "off" and db.bubbleMode ~= "city" and db.bubbleMode ~= "all") then
 		db.bubbleMode = defaults.bubbleMode
 	end
 	db.bubbleCityMigrated = true
@@ -495,6 +562,8 @@ end)
 local DEFAULT_DISPLAY_NAME = "EnhancedChatFilter Forever"
 
 function C:GetDisplayName()
+	local name = L["AddonDisplayName"]
+	if name and name ~= "AddonDisplayName" then return name end
 	local title
 	if C_AddOns and C_AddOns.GetAddOnMetadata then
 		title = C_AddOns.GetAddOnMetadata(addonName, "Title")
@@ -569,8 +638,9 @@ function C:SetSetting(key, value)
 		C.db[key] = value == true
 		C:RefreshInstancePublicChannels(true)
 	elseif key == "bubbleMode" then
-		if value ~= "off" and value ~= "city" and value ~= "all" then return end
+		if value ~= "smart" and value ~= "off" and value ~= "city" and value ~= "all" then return end
 		if value == C.db.bubbleMode then return end
+		if C.db.bubbleMode == "smart" then B.BubbleGuard:RestoreAll() end
 		C.db.bubbleMode = value
 		C:ApplyBubbleMode(value == "off")
 	elseif key == "crossRepeatWindow" then
@@ -591,6 +661,7 @@ function C:SetSetting(key, value)
 end
 
 local GENERAL_FILTER_KEYS = {
+	"enableCityAdFilter", "enableRestBuffFilter",
 	"hidePublicInDungeon", "hidePublicInBattleground",
 	"enableDND", "enableSymbolFilter", "enableEmoteTagFilter",
 	"enableItemLinkFilter", "enableTradeLinkFilter",
@@ -635,12 +706,14 @@ function C:UpdateBlackWord(oldKey, word, isRegex, isLesser)
 	local old = list[oldKey]
 	if not old then return false, L["KeywordNotFound"] end
 	word = Trim(word)
-	if CheckBlacklist(word, isRegex) or (isRegex and not pcall(string.find, "", word)) then
+	local parsed, combo = ParseKeyword(word, isRegex)
+	if combo then isLesser = false end
+	if not parsed then
 		return false, format(L["IncludeAutofilteredWord"], word)
 	end
-	local key = isRegex and word or word:upper()
+	local key = parsed
 	if key ~= oldKey and list[key] then return false, format(L["KeywordDuplicate"], key) end
-	local entry = {disabled=old.disabled, regex=isRegex or nil, lesser=isLesser or nil}
+	local entry = {combo=combo, disabled=old.disabled, regex=isRegex or nil, lesser=isLesser or nil}
 	if (not not old.lesser) == (not not isLesser) then entry.count = old.count end
 	if key ~= oldKey then list[oldKey] = nil end
 	list[key] = entry
@@ -650,13 +723,15 @@ end
 
 function C:AddBlackWord(word, isRegex, isLesser)
 	word = Trim(word)
-	if CheckBlacklist(word, isRegex) or (isRegex and not pcall(string.find, "", word)) then
+	local parsed, combo = ParseKeyword(word, isRegex)
+	if combo then isLesser = false end
+	if not parsed then
 		return false, format(L["IncludeAutofilteredWord"], word)
 	end
-	local tbl = {}
+	local tbl = {combo=combo}
 	if isLesser then tbl.lesser = true end
 	if isRegex then tbl.regex = true end
-	local storedKey = isRegex and word or word:upper()
+	local storedKey = parsed
 	local old = C.db.blackWordList[storedKey]
 	if old and (not not old.lesser) == (not not isLesser) then tbl.count = old.count end
 	C.db.blackWordList[storedKey] = tbl
@@ -699,8 +774,8 @@ function C:GetKeywordPresets()
 	local tw = B.locale == "zhTW"
 	return {
 		{id="enchant", title=L["PresetEnchant"], defaultChecked=true,
-			normal=tw and {"平價附魔","活人附魔"}
-				or {"平价附魔","活人附魔"},
+			normal=tw and {"平價附魔","活人附魔","單15&雙25","胸4屬&鞋8速","來料代工&圖紙全"}
+				or {"平价附魔","活人附魔","单15&双25","胸4属&鞋8速","来料代工&图纸全"},
 			lesser=tw and {"附魔","100治療","150法力","150生命","65法傷","65法強","十字軍","啟示","恢復","洞察","灼熱","全圖紙","附魔武器","治療強度","代工"}
 				or {"附魔","100治疗","150法力","150生命","65法伤","65法强","十字军","启示","恢复","洞察","灼热","全图纸","附魔武器","治疗强度","代工"},
 		},
@@ -807,7 +882,7 @@ function C:GetBlackWordEntries(filterType, search)
 			if q == "" or key:lower():find(q, 1, true) then
 				entries[#entries + 1] = {
 					key = key,
-					regex = isRegex,
+					regex = isRegex, combo = v.combo,
 					lesser = isLesser,
 					count = v.count,
 					disabled = not not v.disabled,
@@ -857,6 +932,8 @@ function C:ImportBlackWords(value)
 	end
 	return true, added, failed, L["ImportSuccess"]
 end
+
+function C:TestMessagePair(a,b) return B:EvaluatePairPreview(a,b) end
 
 function C:TestMessage(msg)
 	if not B.EvaluateMessagePreview then
@@ -1166,6 +1243,8 @@ C.filterErrorCount = 0
 function C:IsPaused() return self.paused end
 function C:SetPaused(value)
 	self.paused = not not value
+	if self.paused then B.BubbleGuard:RestoreAll() end
+	self:UpdateMinimapIcon()
 	self:RefreshInstancePublicChannels()
 	self.filterErrorCount = 0
 	if self.OnConfigChanged then pcall(self.OnConfigChanged, self, "paused") end
@@ -1212,7 +1291,7 @@ function C:HandleSlashCommand(msg)
 		C:TogglePaused()
 		print("|cffff9933ECF|r", L[C.paused and "Paused" or "Resumed"])
 	elseif cmd == "bubble" then
-		local mode = ({off = "city", city = "all", all = "off"})[C.db.bubbleMode]
+		local mode = ({off = "smart", smart = "city", city = "all", all = "off"})[C.db.bubbleMode]
 		C:SetSetting("bubbleMode", mode)
 		print(L["Bubble"], L["Bubble_" .. mode])
 	elseif cmd == "sys" then

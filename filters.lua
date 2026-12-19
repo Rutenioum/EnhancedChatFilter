@@ -46,41 +46,6 @@ B.RegexCharList = "[().%%%+%-%*?%[%]$^{}]" -- won't work on regex blackWord, but
 
 -- utf8 functions are taken and modified from utf8replace from @Phanx @Pastamancer
 -- replace UTF-8 characters based on a mapping table
-function B.utf8replace(s)
-	local pos, t = 1, {}
-	local mapping = UTF8Symbols
-
-	while pos <= #s do
-		local b = s:byte(pos)
-		local charbytes
-		if b <= 127 then
-			charbytes = 1
-		elseif b <= 223 then
-			charbytes = 2
-		elseif b <= 239 then
-			charbytes = 3
-		else
-			charbytes = 4
-		end
-		local c = s:sub(pos, pos + charbytes - 1)
-		c = mapping[c] or c
-		if c ~= "" then t[#t+1] = c end
-		pos = pos + charbytes
-	end
-
-	return tconcat(t)
-end
-
-local function SendMessage(event, msg)
-	local info = ChatTypeInfo[event:sub(10)]
-	for i = 1, NUM_CHAT_WINDOWS do
-		local ChatFrames = _G["ChatFrame"..i]
-		if ChatFrames and ChatFrames:IsEventRegistered(event) then
-			ChatFrames:AddMessage(msg, info.r, info.g, info.b)
-		end
-	end
-end
-
 local function ReadCodepoint(text, pos)
 	local first = text:byte(pos)
 	if first < 128 then return first, 1 end
@@ -97,33 +62,45 @@ local function ReadCodepoint(text, pos)
 	return code, size
 end
 
-local function ToCodepoints(text)
-	local chars, pos = {}, 1
-	while pos <= #text do
-		local code, size = ReadCodepoint(text, pos)
-		chars[#chars+1] = code or text:byte(pos)
-		pos = pos + size
+local S = B.SmartRules
+function B.utf8replace(s, spaced)
+	local pos, t = 1, {}
+	local mapping = UTF8Symbols
+
+	while pos <= #s do
+		local b = s:byte(pos)
+		local charbytes
+		if b <= 127 then
+			charbytes = 1
+		elseif b <= 223 then
+			charbytes = 2
+		elseif b <= 239 then
+			charbytes = 3
+		else
+			charbytes = 4
+		end
+		local c = s:sub(pos, pos + charbytes - 1)
+		local mapped = mapping[c]
+		if not mapped and charbytes>1 then mapped=S.Map(c,ReadCodepoint(c,1)) end
+		if spaced and (c:match("[%p%s]") or charbytes>1 and ("，。！？：；（）【】、　＋－＆／～…《》"):find(c,1,true)) then
+			if not (c=="." and s:sub(pos-1,pos-1):match("%d") and s:sub(pos+1,pos+1):match("%d")) then mapped=" " end
+		end
+		c = mapped or c
+		if c ~= "" then t[#t+1] = c end
+		pos = pos + charbytes
 	end
-	return chars
+
+	return tconcat(t)
 end
 
--- Normalized Levenshtein distance. Reject impossible matches before building rows.
-local last, this = {}, {}
-local function strDiff(sA, sB, maxRatio)
-	local len_a, len_b = #sA, #sB
-	local longest = max(len_a, len_b)
-	if longest == 0 then return 0 end
-	if math.abs(len_a - len_b) > longest * maxRatio then return 1 end
-	local last, this = last, this
-	for j=0, len_b do last[j+1] = j end
-	for i=1, len_a do
-		this[1] = i
-		for j=1, len_b do
-			this[j+1] = (sA[i] == sB[j]) and last[j] or (min(last[j+1], this[j], last[j]) + 1)
+local function SendMessage(event, msg)
+	local info = ChatTypeInfo[event:sub(10)]
+	for i = 1, NUM_CHAT_WINDOWS do
+		local ChatFrames = _G["ChatFrame"..i]
+		if ChatFrames and ChatFrames:IsEventRegistered(event) then
+			ChatFrames:AddMessage(msg, info.r, info.g, info.b)
 		end
-		last, this = this, last
 	end
-	return last[len_b+1]/longest
 end
 
 local REPEAT_WINDOW, MAX_REPEAT_PER_PLAYER, MAX_REPEAT_PLAYERS = 30, 5, 300
@@ -146,7 +123,7 @@ local function SweepRepeatCache(now, needsSlot)
 	lastRepeatSweep = now
 end
 
-local function IsPlayerRepeat(player, text, eventType)
+local function IsPlayerRepeat(player, text, eventType, raw)
 	local now = GetTime()
 	local needsSlot = not repeatCache[player]
 	local elapsed = now - lastRepeatSweep
@@ -170,20 +147,13 @@ local function IsPlayerRepeat(player, text, eventType)
 		bucket.lastChannel = now
 		return true
 	end
+	local current = S.Entry(text,raw)
 	for i = #entries, 1, -1 do
-		if entries[i].text == text then return true end
-	end
-	local chars
-	for i = #entries, 1, -1 do
-		local entry = entries[i]
-		chars = chars or ToCodepoints(text)
-		entry.chars = entry.chars or ToCodepoints(entry.text)
-		if strDiff(entry.chars, chars, 0.1) <= 0.1 then
-			return true
-		end
+		if S.Compare(entries[i],current) then return true end
 	end
 	if #entries >= MAX_REPEAT_PER_PLAYER then tremove(entries, 1) end
-	entries[#entries+1] = {text=text, chars=chars, time=now}
+	current.time = now
+	entries[#entries+1] = current
 	bucket.lastTime = now
 	if eventType == 3 then bucket.lastChannel = now end
 	return false
@@ -323,13 +293,15 @@ local function NormalizeMessage(msg)
 		filterString, textures = filterString:gsub("|T[^|]+|t", "")
 		emotes = emotes + textures
 	end
+	local spaced = B.utf8replace(filterString,true):lower():gsub(" +"," ")
 	filterString = B.utf8replace(filterString)
 	-- use upper to help repeatFilter, non-regex only
 	local msgLine = filterString:gsub(B.RegexCharList, ""):upper()
 	-- Keep a usable repeat key even when every byte was a symbol.
 	if msgLine == "" then msgLine = msg end
-	return filterString, msgLine, markers >= 2, emotes
+	return filterString, msgLine, markers >= 2, emotes, spaced
 end
+S.Normalize = NormalizeMessage
 
 local EVENT_CHANNEL_GROUP = {}
 for event, id in pairs(chatEvents) do
@@ -340,8 +312,9 @@ for event, id in pairs(chatEvents) do
 end
 
 local crossCache, inserts, lastSweep = {}, 0, 0
-local function IsCrossRepeat(line, player)
+local function IsCrossRepeat(line, player, raw)
 	if #line < 6 or line == "进组" then return false end
+	line = line .. "\001" .. S.ExtractGuard(raw)
 	local now, window = GetTime(), C.db.crossRepeatWindow
 	-- Sweep in batches. A busy channel must not evict still-active messages.
 	if now - lastSweep >= 30 or inserts >= 200 then
@@ -361,9 +334,9 @@ local function IsCrossRepeat(line, player)
 	return previous.player ~= player
 end
 
-local function MatchesWord(v, k, filterString, msgLine)
+local function MatchesWord(v, k, filterString, msgLine, spaced)
 	if v.disabled then return false end
-	if not v.regex then return msgLine:find(k, 1, true) end
+	if not v.regex then return S.Matches(k,v.combo,msgLine,spaced) end
 	local ok, match = pcall(string.find, filterString, k)
 	return ok and match
 end
@@ -435,9 +408,13 @@ local function ECFfilter(event,msg,player,flags,isExempt,isTrusted,guid,channelI
 	-- player == "" in local defense channel
 	if (player and player == playerName) or player == "" or flags == "GM" or flags == "DEV" then return end
 
-	local filterString, msgLine, tooManyMarkers, emoteCount = NormalizeMessage(msg)
+	local filterString, msgLine, tooManyMarkers, emoteCount, spaced = NormalizeMessage(msg)
 
 	local db = C.db
+	if not isTrusted and not isExempt then
+		local reason,kind=S.Special(event,player,spaced)
+		if reason then return msgLine,reason,kind end
+	end
 	local learn = player and db.enableAutoLearn and Event <= 3 and not isTrusted and type(guid) == "string"
 		and guid ~= "" and B:IsReadable(channelIndex) and not C:IsPlayerAutoLearnWhitelisted(player)
 	local now
@@ -482,7 +459,7 @@ local function ECFfilter(event,msg,player,flags,isExempt,isTrusted,guid,channelI
 		local count = 0
 		local lesserKeywords = {}
 		for k,v in pairs(db.blackWordList) do
-			if MatchesWord(v, k, filterString, msgLine) then
+			if MatchesWord(v, k, filterString, msgLine, spaced) then
 				if v.lesser then
 					count = count + 1
 					lesserKeywords[#lesserKeywords+1] = k
@@ -491,7 +468,7 @@ local function ECFfilter(event,msg,player,flags,isExempt,isTrusted,guid,channelI
 						v.count = (v.count or 0) + 1
 						db.totalBlackWordsFiltered = db.totalBlackWordsFiltered + 1
 					end
-					return msgLine, format(L["ReasonKeywordFmt"], k), "keyword", {k}
+					return msgLine, format(L[v.combo and "ReasonComboFmt" or "ReasonKeywordFmt"], k), "keyword", {k}
 				end
 			end
 		end
@@ -514,6 +491,10 @@ local function ECFfilter(event,msg,player,flags,isExempt,isTrusted,guid,channelI
 	end
 
 	if not player or isExempt or not C:IsChannelRuleEnabled(group, "repeat") then return end
+	if db.enableRepeat and group=="instance" and C.instanceKind=="battleground" then
+		if S.BattleRepeat(player,msg) then return msgLine,L["ReasonRepeatFilter"],"repeat" end
+		return
+	end
 	local public = event == "CHAT_MSG_CHANNEL" or event == "CHAT_MSG_SAY" or event == "CHAT_MSG_YELL"
 	local dedupLine, collapsed = msgLine, nil
 	if public and db.enableMergeRepeat then
@@ -526,13 +507,13 @@ local function ECFfilter(event,msg,player,flags,isExempt,isTrusted,guid,channelI
 			end
 		end
 	end
-	if public and db.enableCrossRepeat and IsCrossRepeat(dedupLine, player) then
+	if public and db.enableCrossRepeat and IsCrossRepeat(dedupLine, player, collapsed or msg) then
 		return msgLine, L["ReasonCrossRepeat"], "crossRepeat"
 	end
 	if db.enableBurstFilter and Event <= 3 and not isTrusted and IsBurstSpam(player) then
 		return msgLine, L["ReasonBurstFilter"], "burst"
 	end
-	if db.enableRepeat and IsPlayerRepeat(player, dedupLine, Event) then
+	if db.enableRepeat and IsPlayerRepeat(player, dedupLine, Event, collapsed or msg) then
 		return msgLine, L["ReasonRepeatFilter"], "repeat"
 	end
 	return nil, nil, nil, nil, collapsed
@@ -587,6 +568,9 @@ local function CollapsePass(text)
 end
 
 local function CollapseTextSegment(text)
+	local short = #text < 12
+	text = S.Shorten(text)
+	if short then return text end
 	for pass = 1, 3 do
 		if #text < 6 then break end
 		local shorter = CollapsePass(text)
@@ -627,7 +611,7 @@ local function ReadEscape(msg, pos)
 end
 
 function B:CollapseRepeatedSegments(msg)
-	if not self:IsReadable(msg) or type(msg) ~= "string" or #msg < 12 then return false, msg end
+	if not self:IsReadable(msg) or type(msg) ~= "string" or #msg < 3 then return false, msg end
 	if not msg:find("|", 1, true) then
 		local result = CollapseTextSegment(msg)
 		return result ~= msg, result
@@ -657,34 +641,39 @@ function B:CollapseRepeatedSegments(msg)
 end
 
 -- Read-only evaluation for the UI rule tester (no side effects on stats/history/repeat cache)
-function B:EvaluateMessagePreview(msg)
+function B:EvaluateMessagePreview(msg,event,skipKeyword,trusted)
 	if not B:IsReadable(msg) or type(msg) ~= "string" or msg == "" then return false end
-	local filterString, msgLine, tooManyMarkers, emoteCount = NormalizeMessage(msg)
+	local filterString, msgLine, tooManyMarkers, emoteCount, spaced = NormalizeMessage(msg)
 	local db = C.db
 
-	if db.enableSymbolFilter and tooManyMarkers then
+	if C:MatchesAllowWord(msgLine) then return false end
+	if not trusted then
+		local special,kind=S.Special(event,nil,spaced)
+		if special then return true,special,kind end
+	end
+	if not trusted and db.enableSymbolFilter and tooManyMarkers then
 		return true, L["ReasonTooManySymbols"], "symbol"
 	end
-	if db.enableEmoteTagFilter and emoteCount >= db.emoteTagThreshold then
+	if not trusted and db.enableEmoteTagFilter and emoteCount >= db.emoteTagThreshold then
 		return true, format(L["ReasonTooManyEmotes"], emoteCount), "emoteTag"
 	end
-	local reason = ItemLinkReason(msg)
+	local reason = not trusted and ItemLinkReason(msg)
 	if reason then return true, reason, "itemLink" end
-	reason = TradeLinkReason(msg)
+	reason = not trusted and TradeLinkReason(msg)
 	if reason then return true, reason, "tradeLink" end
-	if db.enableAggressive and (msg:find("|Hjournal") or msg:find("|HclubTicket")) then
+	if not trusted and db.enableAggressive and (msg:find("|Hjournal") or msg:find("|HclubTicket")) then
 		return true, L["ReasonJournalClubLink"], "aggressive"
 	end
 
 	local count = 0
 	local lesserKeywords = {}
 	for k,v in pairs(db.blackWordList) do
-		if MatchesWord(v, k, filterString, msgLine) then
+		if not skipKeyword and MatchesWord(v, k, filterString, msgLine, spaced) then
 			if v.lesser then
 				count = count + 1
 				lesserKeywords[#lesserKeywords+1] = k
 			else
-				return true, format(L["ReasonKeywordFmt"], k), "keyword", {k}
+				return true, format(L[v.combo and "ReasonComboFmt" or "ReasonKeywordFmt"], k), "keyword", {k}
 			end
 		end
 	end
@@ -760,7 +749,7 @@ end
 local publicNames = {"世界","交易","综合","綜合","寻求组队","尋求組隊","大脚","大腳",
 	"world","trade","general","lookingforgroup","lfg"}
 local function IsManagedPublicChannel(name)
-	if type(name) ~= "string" then return false end
+	if type(name) ~= "string" or C:IsChannelAllowed(name) then return false end
 	name = name:gsub("^%s*%d+%.%s*", ""):lower()
 	for _, word in ipairs(publicNames) do
 		if name:find(word, 1, true) then return true end
@@ -813,10 +802,15 @@ function C:RefreshInstancePublicChannels()
 	local kind, previous = CurrentInstanceKind(), self.instancePublicHidden
 	local hide = not self:IsPaused() and ((kind == "dungeon" and self.db.hidePublicInDungeon)
 		or (kind == "battleground" and self.db.hidePublicInBattleground))
+	if kind ~= self.instanceKind then S.Reset() end
 	self.instanceKind = kind
 	self.instancePublicHidden = hide
 	local saved = self.db.instanceHiddenChannels
 	if hide then
+		for i=#saved,1,-1 do
+			local entry=saved[i]
+			if self:IsChannelAllowed(entry.channel) and ChangeChannel(entry.frame,entry.channel,true) then table.remove(saved,i) end
+		end
 		HideInstanceChannels(saved)
 	elseif #saved > 0 then
 		self:RestoreInstanceChannels()
@@ -829,7 +823,10 @@ function C:RefreshInstancePublicChannels()
 	if self.OnInstanceChannelsChanged then pcall(self.OnInstanceChannelsChanged, self) end
 end
 
-local function RefreshChannels() C:RefreshInstancePublicChannels() end
+local function RefreshChannels()
+	S.Reset()
+	C:RefreshInstancePublicChannels()
+end
 B:AddEventScript("PLAYER_ENTERING_WORLD", RefreshChannels)
 B:AddEventScript("ZONE_CHANGED_NEW_AREA", RefreshChannels)
 B:AddEventScript("PLAYER_LOGOUT", function() C:RestoreInstanceChannels() end)
@@ -848,53 +845,107 @@ local function RecordSecretSkipped(event, lineReadable)
 	if C.OnBlockedHistoryUpdated then pcall(C.OnBlockedHistoryUpdated, C) end
 end
 
-local function EvaluateChat(event, msg, lineReadable, player, language, _, _, flags, _, channelIndex, _, _, _, guid)
+local function IsMine(player,guid)
+	if player and player == playerName then return true end
+	if guid and guid ~= "" and UnitGUID then
+		local ok, own=pcall(UnitGUID,"player")
+		return ok and B:IsReadable(own) and guid==own
+	end
+end
+
+local function Relationships(guid)
+	local friend,guild,group
+	if guid and guid~="" then
+		friend = C_BattleNet_GetGameAccountInfoByGUID(guid)
+		if not B:IsReadable(friend) then return false,false end
+		if not friend then friend=C_FriendList_IsFriend(guid) end
+		guild,group = IsGuildMember(guid),IsGUIDInGroup(guid)
+		if not B:IsReadable(friend,guild,group) then return false,false end
+	end
+	local ex=C.db.exemptions
+	return friend or guild or group,(ex.friends and friend) or (ex.guild and guild) or (ex.group and group)
+end
+
+local function BubbleEvent(event)
+	return C.db.bubbleMode=="smart" and (event=="CHAT_MSG_SAY" or event=="CHAT_MSG_YELL")
+end
+
+local function WatchBubble(event,msg,player,_,_,_,flags,_,_,_,_,_,guid)
+	if C:IsPaused() or not BubbleEvent(event) or not B:IsReadable(msg) or type(msg)~="string" then return end
+	if not B:IsReadable(player) then player=nil end
+	if not B:IsReadable(guid) then guid=nil end
+	if not B:IsReadable(flags) then flags=nil end
+	if flags=="GM" or flags=="DEV" or player=="" then return end
+	if IsMine(player and Ambiguate(player,"none"),guid) then return B.BubbleGuard:Register(msg,true) end
+	local trusted,exempt=Relationships(guid)
+	if (player and C:IsPlayerManuallyBlocked(player)) or B:EvaluateMessagePreview(msg,event,
+		exempt or not C:IsChannelRuleEnabled("say","keyword"),trusted) then
+		B.BubbleGuard:Register(msg,false)
+	end
+end
+for _,event in ipairs({"CHAT_MSG_SAY","CHAT_MSG_YELL"}) do
+	B:AddEventScript(event,function(_,e,...) pcall(WatchBubble,e,...) end)
+end
+
+local function EvaluateChat(event, msg, lineReadable, player, language, display, channel, flags, _, channelIndex, base, _, _, guid)
 	if not B:IsReadable(flags) then flags = nil end
 	if not B:IsReadable(guid) then guid = nil end
 	if not B:IsReadable(channelIndex) then channelIndex = nil end
 	local readable = B:IsReadable(msg)
+	local bubble = BubbleEvent(event) and readable
+	local emote = event=="CHAT_MSG_EMOTE" or event=="CHAT_MSG_TEXT_EMOTE"
+	if emote and guid and guid~="" and not guid:match("^Player%-") then return end
+	local original=msg
 	if B:IsReadable(player) then
+		if readable and event=="CHAT_MSG_TEXT_EMOTE" then
+			local short=Ambiguate(player,"none")
+			if msg:sub(1,#player)==player then msg=msg:sub(#player+1)
+			elseif msg:sub(1,#short)==short then msg=msg:sub(#short+1) end
+		end
 		local manual = player ~= "" and flags ~= "GM" and flags ~= "DEV" and C:IsPlayerManuallyBlocked(player)
 		player = Ambiguate(player, "none")
+		if bubble and IsMine(player,guid) then B.BubbleGuard:Register(msg,true); return end
 		if manual and player ~= playerName then
+			if bubble then B.BubbleGuard:Register(msg,false) end
 			if event == "CHAT_MSG_WHISPER" and C.db.enableBlockAutoReply == true then
 				pcall(ReplyToBlockedWhisper, player)
 			end
-			RecordBlockedHistory(player, guid, readable and msg or L["SecretMsgPlaceholder"], event,
+			RecordBlockedHistory(player, guid, readable and original or L["SecretMsgPlaceholder"], event,
 				L["ReasonManualBlockedPlayer"], "manualPlayer")
 			return true
 		end
 	else
 		player = nil
 	end
+	if event=="CHAT_MSG_CHANNEL" then
+		if C:IsChannelAllowed(base) or C:IsChannelAllowed(channel) or C:IsChannelAllowed(display) then return end
+		if C.instancePublicHidden and (not B:IsReadable(base,channel,display)
+			or IsManagedPublicChannel(base) or IsManagedPublicChannel(channel) or IsManagedPublicChannel(display)) then return true end
+	end
 	if not readable then
 		RecordSecretSkipped(event, lineReadable)
 		return
 	end
-	if not player and guid and guid ~= "" and UnitGUID then
-		local ok, own = pcall(UnitGUID, "player")
-		if ok and B:IsReadable(own) and guid == own then return end
+	if not player and IsMine(nil,guid) then
+		if bubble then B.BubbleGuard:Register(msg,true) end
+		return
 	end
+	if next(C.db.allowWordList) and C:MatchesAllowWord(select(2,NormalizeMessage(msg))) then return end
 	if player and C.db.enableLanguage and B:IsReadable(language) and not availableLanguages[language] then
-		RecordBlockedHistory(player, guid, msg, event, L["ReasonLanguage"], "language")
+		if bubble then B.BubbleGuard:Register(msg,false) end
+		RecordBlockedHistory(player, guid, original, event, L["ReasonLanguage"], "language")
 		return true
 	end
 
-	local friend, guild, group
-	if guid and guid ~= "" then
-		friend = C_BattleNet_GetGameAccountInfoByGUID(guid) or C_FriendList_IsFriend(guid)
-		guild, group = IsGuildMember(guid), IsGUIDInGroup(guid)
-	end
-	local isTrusted = friend or guild or group
-	local ex = C.db.exemptions
-	local exempt = (ex.friends and friend) or (ex.guild and guild) or (ex.group and group)
+	local isTrusted, exempt = Relationships(guid)
 	local result, reason, reasonType, keys, collapsed = ECFfilter(event,msg,player,flags,exempt,isTrusted,guid,channelIndex)
 	if result then
 		if player and not isTrusted and reasonType ~= "autoLearn" then
 			blockedPlayers[player] = blockedPlayers[player] + 1
 			blockedMsgs[result] = blockedMsgs[result] + 1
 		end
-		RecordBlockedHistory(player or L["SecretPlayerPlaceholder"], guid, msg, event, reason, reasonType, keys)
+		if bubble then B.BubbleGuard:Register(msg,false) end
+		RecordBlockedHistory(player or L["SecretPlayerPlaceholder"], guid, original, event, reason, reasonType, keys)
 		return true
 	elseif collapsed then
 		return false, L["MergeRepeatPrefix"] .. collapsed
@@ -902,13 +953,6 @@ local function EvaluateChat(event, msg, lineReadable, player, language, _, _, fl
 end
 
 local function RunPreECFfilter(self, event, msg, ...)
-	if C.instancePublicHidden and event == "CHAT_MSG_CHANNEL" then
-		local base, channel, display = select(8, ...), select(4, ...), select(3, ...)
-		if not B:IsReadable(base, channel, display) or IsManagedPublicChannel(base)
-			or IsManagedPublicChannel(channel) or IsManagedPublicChannel(display) then
-			return true
-		end
-	end
 	local lineID = select(10, ...)
 	local lineReadable = B:IsReadable(lineID)
 	if not lineReadable or not lineID then

@@ -905,6 +905,8 @@ local function BuildGeneralPage(parent)
 		{key = "itemLinkThreshold", depends = "enableItemLinkFilter", title = L["LinkThreshold"], height = 30, step = 1, low = 2, high = 6, fmt = L["LinksFmt"], factor = 1},
 		{key = "enableTradeLinkFilter", title = L["TradeLinks"], subtitle = L["TradeLinksHint"], tooltip = L["TradeLinksTooltip"]},
 		{key = "tradeLinkThreshold", depends = "enableTradeLinkFilter", title = L["LinkThreshold"], height = 30, step = 1, low = 1, high = 6, fmt = L["LinksFmt"], factor = 1},
+		{key="enableCityAdFilter", title=L["CityAdTitle"], subtitle=L["CityAdHint"]},
+		{key="enableRestBuffFilter", title=L["RestBuffTitle"], subtitle=L["RestBuffHint"]},
 		{key = "enableCFA", title = L["Achievement"], subtitle = L["SubAchievement"], tooltip = L["AchievementFilterTooltip"]},
 		{key = "enableAggressive", title = L["Aggressive"], subtitle = L["SubAggressive"], tooltip = L["AggressiveTooltip"], dangerTag = L["HighFalsePositiveTag"]},
 		{key = "enableMSF", title = L["MonsterSay"], subtitle = L["SubMonsterSay"], tooltip = L["MonsterSayFilterTooltip"]},
@@ -939,7 +941,7 @@ local function BuildGeneralPage(parent)
 	end
 	local minus, plus = Step(-1, -108), Step(1, -12)
 	local matrixTop
-	local matrix = Card(L["Matrix"], 208)
+	local matrix = Card(L["Matrix"], 252)
 	function page:JumpToChannels()
 		sf:SetVerticalScroll(matrixTop)
 		scrollBar:SetValue(matrixTop)
@@ -966,6 +968,25 @@ local function BuildGeneralPage(parent)
 			end
 		end
 	end
+	local divider = matrix:CreateTexture(nil,"BORDER")
+	divider:SetPoint("TOPLEFT",14,-205)
+	divider:SetSize(520,1)
+	SetColorTex(divider,COLORS.borderDim)
+	CreateLabel(matrix,L["AllowChannels"],"GameFontHighlight",COLORS.text):SetPoint("TOPLEFT",14,-221)
+	local channels=CreateInputBox(matrix,330,26,L["AllowHint"])
+	channels:SetPoint("TOPLEFT",124,-215)
+	local function SaveChannels()
+		local text=channels:GetText() or ""
+		if text~=C:GetAllowChannelsText() then C:SetAllowChannelsFromText(text) end
+		channels:SetText(C:GetAllowChannelsText())
+	end
+	local lost=channels:GetScript("OnEditFocusLost")
+	channels:SetScript("OnEditFocusLost",function(self) lost(self); SaveChannels() end)
+	channels:SetScript("OnEnterPressed",function(self) SaveChannels(); self:ClearFocus() end)
+	CreateButton(matrix,L["Save"],72,26,"default",SaveChannels):SetPoint("TOPRIGHT",-14,-215)
+	cells[#cells+1]=function()
+		if not channels:HasFocus() then channels:SetText(C:GetAllowChannelsText()) end
+	end
 	local relations = Card(L["Exemptions"], 94)
 	local exemptionHint = CreateLabel(relations, L["ExemptionHint"], "GameFontHighlightSmall", COLORS.muted)
 	exemptionHint:SetPoint("TOPLEFT", 14, -34)
@@ -980,15 +1001,17 @@ local function BuildGeneralPage(parent)
 		cells[#cells+1] = function() box:SetChecked(C.db.exemptions[key]) end
 	end
 	local bubble = Card(L["Bubble"], 104)
-	for i, mode in ipairs({"off", "city", "all"}) do
-		local pill = CreatePill(bubble, L["Bubble_"..mode], 166, 26, function() C:SetSetting("bubbleMode", mode) end)
-		pill:SetPoint("TOPLEFT", 14+(i-1)*174, -34)
+	for i, mode in ipairs({"off", "smart", "city", "all"}) do
+		local pill = CreatePill(bubble, L["Bubble_"..mode], 124, 26, function() C:SetSetting("bubbleMode", mode) end)
+		pill:SetPoint("TOPLEFT", 14+(i-1)*132, -34)
 		cells[#cells+1] = function() pill:SetActive(C.db.bubbleMode == mode) end
 	end
 	local zone = CreateLabel(bubble, "", "GameFontHighlightSmall", COLORS.muted)
 	zone:SetPoint("TOPLEFT", 14, -74)
+	zone:SetWidth(520)
+	SingleLine(zone)
 	function C:OnBubbleChanged()
-		zone:SetText(format(L["Zone"], self.bubbleZone or "?") .. (self.bubbleHidden and L["Hidden"] or ""))
+		zone:SetText(format(L["Zone"], self.bubbleZone or "?") .. (self.db.bubbleMode=="smart" and L["SmartZone"] or self.bubbleHidden and L["Hidden"] or ""))
 	end
 
 	AddSectionCard(L["SectionInstanceChannels"], {
@@ -1097,19 +1120,128 @@ local function BuildGeneralPage(parent)
 	return page
 end
 
-local function CreatePresetKeywordsModal(page, onImport)
+local function KeywordModal(page,height)
 	local overlay = _G.CreateFrame("Frame", nil, page)
 	overlay:SetAllPoints()
 	overlay:SetFrameLevel(page:GetFrameLevel()+20)
 	overlay:EnableMouse(true)
 	SetFlatBackdrop(overlay, {0,0,0,0.60}, {0,0,0,0})
 	overlay:Hide()
-	page:SetScript("OnHide", function() overlay:Hide() end)
+	local previous=page:GetScript("OnHide")
+	page:SetScript("OnHide", function(self)
+		overlay:Hide()
+		if previous then previous(self) end
+	end)
 
 	local panel = _G.CreateFrame("Frame", nil, overlay)
-	panel:SetSize(492, 424)
+	panel:SetSize(492, height)
 	panel:SetPoint("CENTER", 0, 0)
 	SetFlatBackdrop(panel, COLORS.windowBg, COLORS.accent)
+	return overlay,panel
+end
+
+local function CreateAllowWordsModal(page)
+	local overlay,panel=KeywordModal(page,316)
+	local title=CreateLabel(panel,"","GameFontNormalLarge",COLORS.accent)
+	title:SetPoint("TOPLEFT",16,-14)
+	local help=CreateLabel(panel,L["AllowHelp"],"GameFontHighlightSmall",COLORS.muted)
+	help:SetPoint("TOPLEFT",16,-44)
+	help:SetWidth(460)
+	help:SetWordWrap(true)
+	local holder=_G.CreateFrame("Frame",nil,panel)
+	holder:SetSize(460,182)
+	holder:SetPoint("TOPLEFT",16,-78)
+	holder:EnableMouse(true)
+	local scroller=_G.CreateFrame("ScrollFrame",nil,holder)
+	scroller:SetSize(452,174)
+	scroller:SetPoint("CENTER")
+	scroller:EnableMouseWheel(true)
+	scroller:SetScript("OnMouseWheel",function(self,d)
+		self:SetVerticalScroll(max(0,min(self:GetVerticalScrollRange(),self:GetVerticalScroll()-d*18)))
+	end)
+	local input=CreateInputBox(scroller,452,174,"",holder)
+	input:SetMultiLine(true)
+	scroller:SetScrollChild(input)
+	local function focus() input:SetFocus() end
+	holder:SetScript("OnMouseDown",focus)
+	scroller:EnableMouse(true)
+	scroller:SetScript("OnMouseDown",focus)
+	input:SetScript("OnCursorChanged",function(_,_,y,_,h)
+		local offset=scroller:GetVerticalScroll()
+		if -y<offset then scroller:SetVerticalScroll(-y)
+		elseif -y+h>offset+174 then scroller:SetVerticalScroll(-y+h-174) end
+	end)
+	local function commit(text)
+		C:SetAllowWordsFromText(text)
+		overlay:Hide()
+		page:RefreshFooter()
+	end
+	CreateButton(panel,L["ClearUp"],90,26,"default",function() commit("") end):SetPoint("BOTTOMLEFT",16,14)
+	CreateButton(panel,L["Save"],90,26,"primary",function() commit(input:GetText()) end):SetPoint("BOTTOMRIGHT",-114,14)
+	CreateButton(panel,L["Cancel"],90,26,"default",function() overlay:Hide() end):SetPoint("BOTTOMRIGHT",-16,14)
+	function overlay:Open()
+		title:SetText(format(L["AllowCount"],C:GetAllowWordCount()))
+		input:SetText((C:GetAllowWordsText():gsub(", ","\n")))
+		self:Show()
+		scroller:SetVerticalScroll(0)
+	end
+	return overlay
+end
+
+local function CreatePairTesterModal(page)
+	local overlay,panel=KeywordModal(page,360)
+	CreateLabel(panel,L["Compare"],"GameFontNormalLarge",COLORS.accent):SetPoint("TOPLEFT",16,-16)
+	local a=CreateInputBox(panel,460,28,L["PairA"])
+	local b=CreateInputBox(panel,460,28,L["PairB"])
+	a:SetPoint("TOPLEFT",16,-50)
+	b:SetPoint("TOPLEFT",16,-88)
+	local sf=_G.CreateFrame("ScrollFrame",nil,panel)
+	sf:SetPoint("TOPLEFT",16,-130)
+	sf:SetSize(460,172)
+	local content=_G.CreateFrame("Frame",nil,sf)
+	content:SetWidth(460)
+	sf:SetScrollChild(content)
+	sf:EnableMouseWheel(true)
+	sf:SetScript("OnMouseWheel",function(self,d)
+		self:SetVerticalScroll(max(0,min(self:GetVerticalScrollRange(),self:GetVerticalScroll()-d*24)))
+	end)
+	local result=CreateLabel(content,"","GameFontHighlight",COLORS.text)
+	result:SetWidth(452)
+	result:SetPoint("TOPLEFT")
+	result:SetWordWrap(true)
+	local function Update()
+		local left,right=a:GetText() or "",b:GetText() or ""
+		local text=L["PairA"].." + "..L["PairB"]
+		if left~="" and right~="" then
+			local data=C:TestMessagePair(left,right)
+			if data.left then
+				local function describe(label,e)
+					return label.." · "..e.preview.."\n"..L["GuardLabel"].." · "..e.guard:gsub("|"," / ")
+				end
+				text=L[data.duplicate and "PairDuplicate" or "PairDifferent"].." · "..data.reason.."\n\n"..
+					describe(L["PairA"],data.left).."\n\n"..describe(L["PairB"],data.right)
+			else
+				text=L["PairA"].." · "..(data.a.reason or L["RuleTesterPassed"]).."\n\n"..
+					L["PairB"].." · "..(data.b.reason or L["RuleTesterPassed"])
+			end
+		end
+		result:SetText(text)
+		content:SetHeight(max(172,result:GetStringHeight() or 0))
+		sf:SetVerticalScroll(0)
+	end
+	a._onChanged,b._onChanged=Update,Update
+	CreateButton(panel,L["Close"],88,26,"default",function() overlay:Hide() end):SetPoint("BOTTOMRIGHT",-16,14)
+	function overlay:Open(text)
+		b:SetText("")
+		a:SetText(text or "")
+		self:Show()
+		Update()
+	end
+	return overlay
+end
+
+local function CreatePresetKeywordsModal(page, onImport)
+	local overlay,panel=KeywordModal(page,424)
 	CreateLabel(panel, L["KeywordPresets"], "GameFontNormalLarge", COLORS.accent):SetPoint("TOPLEFT", 16, -14)
 	CreateLabel(panel, L["PresetHelp"], "GameFontHighlightSmall", COLORS.muted):SetPoint("TOPLEFT", 16, -42)
 	local boxes = {}
@@ -1388,6 +1520,7 @@ local function BuildKeywordsPage(parent)
 			row.wordFS:SetText((item.disabled and "["..L["Disabled"].."] " or "") .. item.key)
 			local tags = {}
 			if item.lesser then tags[#tags + 1] = "|cffffb84d[" .. L["LesserShort"] .. "]|r" end
+			if item.combo then tags[#tags+1] = "|cff55ccf0["..L["Combo"].."]|r" end
 			if item.regex then tags[#tags + 1] = "|cffb580ff[" .. L["Regex"] .. "]|r" end
 			row.tagFS:SetText(tconcat(tags, " "))
 			if item.count and item.count > 0 then
@@ -1419,21 +1552,28 @@ local function BuildKeywordsPage(parent)
 		end):SetPoint("TOPRIGHT", -12, -8)
 	end
 
-	local groupCheck = CreateButton(footer, L["ChannelsLink"], 124, 24, "default", function()
+	local allowModal,pairModal
+	local chinese=C:IsChineseLocale()
+	local allowButton=CreateButton(footer,"",chinese and 92 or 108,24,"default",function()
+		allowModal=allowModal or CreateAllowWordsModal(page)
+		allowModal:Open()
+	end)
+	allowButton:SetPoint("TOPRIGHT",chinese and -106 or -12,-8)
+	local groupCheck = CreateButton(footer, L["ChannelsLink"], 94, 24, "default", function()
 		ui:SelectTab("general")
 		ui.pages.general:JumpToChannels()
 	end)
-	groupCheck:SetSize(124, 24)
+	groupCheck:SetSize(94, 24)
 	groupCheck:SetPoint("TOPLEFT", 12, -8)
 
 	local cleanupCheck = CreateCompactCheckbox(footer, L["AutoCleanupKeywords"], L["AutoCleanupKeywordsTooltip"], function(val)
 		C:SetSetting("autoCleanup", val)
 	end)
-	cleanupCheck:SetSize(134, 24)
-	cleanupCheck:SetPoint("LEFT", groupCheck, "RIGHT", 14, 0)
+	cleanupCheck:SetSize(chinese and 110 or 126, 24)
+	cleanupCheck:SetPoint("LEFT", groupCheck, "RIGHT", 6, 0)
 
 	local threshLabel = CreateLabel(footer, L["LesserThresholdShort"], "GameFontHighlightSmall", COLORS.muted)
-	threshLabel:SetPoint("LEFT", cleanupCheck, "RIGHT", 16, 0)
+	threshLabel:SetPoint("LEFT", cleanupCheck, "RIGHT", 6, 0)
 
 	local threshValFS = CreateLabel(footer, "3", "GameFontHighlight", COLORS.accent)
 	threshValFS:SetJustifyH("CENTER")
@@ -1461,9 +1601,13 @@ local function BuildKeywordsPage(parent)
 	local testTitle = CreateLabel(footer, L["RuleTesterLabel"], "GameFontNormal", COLORS.accent)
 	testTitle:SetPoint("TOPLEFT", 12, -49)
 
-	local testInput = CreateInputBox(footer, 460, 26, L["RuleTesterPlaceholder"])
+	local testInput = CreateInputBox(footer, 368, 26, L["RuleTesterPlaceholder"])
 	testInput:SetPoint("LEFT", testTitle, "RIGHT", 8, 0)
-	testInput:SetPoint("RIGHT", footer, "RIGHT", -12, 0)
+	testInput:SetPoint("RIGHT", footer, "RIGHT", -98, 0)
+	CreateButton(footer,L["Compare"],78,26,"default",function()
+		pairModal=pairModal or CreatePairTesterModal(page)
+		pairModal:Open(testInput:GetText())
+	end):SetPoint("RIGHT",footer,"TOPRIGHT",-12,-56)
 
 	local testResult = CreateLabel(footer, L["RuleTesterIdle"], "GameFontHighlightSmall", COLORS.muted)
 	testResult:SetPoint("TOPLEFT", 12, -82)
@@ -1495,6 +1639,7 @@ local function BuildKeywordsPage(parent)
 	testInput._onChanged = UpdateTestResult
 
 	function page:RefreshFooter()
+		allowButton:SetLabel(format(L["AllowCount"],C:GetAllowWordCount()))
 		cleanupCheck:SetChecked(C:GetSetting("autoCleanup"))
 		local thr = C:GetSetting("lesserBlackWordThreshold") or 3
 		threshValFS:SetText(tostring(thr))

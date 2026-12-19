@@ -18,7 +18,12 @@ function C:SetupMinimapButton()
 		type = "launcher",
 		icon = iconPath,
 		OnClick = function(_, button)
-			if button == "LeftButton" then C:ToggleSettings() end
+			if button == "LeftButton" then
+				C:ToggleSettings()
+			elseif button == "RightButton" then
+				C:TogglePaused()
+				print("|cffff9933ECF|r", L[C:IsPaused() and "Paused" or "Resumed"])
+			end
 		end,
 		OnTooltipShow = function(tooltip)
 			if not tooltip then return end
@@ -33,6 +38,19 @@ function C:SetupMinimapButton()
 	end
 	C.minimapBroker = broker
 	C.minimapIcon = dbicon
+	C:UpdateMinimapIcon()
+end
+
+function C:UpdateMinimapIcon()
+	if not self.minimapBroker then return end
+	local paused = not not self:IsPaused()
+	self.minimapBroker.text = self:GetDisplayName() .. (paused and (" · "..L["Paused"]) or "")
+	local icon = self.minimapIcon
+	if not icon or not icon.GetMinimapButton then return end
+	local ok, button = pcall(icon.GetMinimapButton, icon, addonName)
+	if ok and button and button.icon and button.icon.SetDesaturated then
+		pcall(button.icon.SetDesaturated, button.icon, paused)
+	end
 end
 
 B:AddInitScript(function()

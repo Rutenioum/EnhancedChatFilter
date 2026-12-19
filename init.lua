@@ -29,6 +29,11 @@ setmetatable(ecf[2], {__index=function(_, key)
 end})
 
 -- Lockdown is a UI hint. Each chat field still needs its own readability check.
+function B:IsResting()
+	local ok, resting = pcall(IsResting)
+	return ok and self:IsReadable(resting) and not not resting
+end
+
 function B:IsChatLockedDown()
 	local check = C_ChatInfo and C_ChatInfo.InChatMessagingLockdown
 	if not check then return false end
