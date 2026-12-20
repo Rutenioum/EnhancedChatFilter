@@ -261,7 +261,7 @@ local function CreateInputBox(parent, width, height, placeholder, holder)
 	return box
 end
 
-local function CreateCompactCheckbox(parent, text, tooltip, onToggle)
+local function CreateCompactCheckbox(parent, text, tooltip, onToggle, tooltipTitle)
 	local btn = _G.CreateFrame("Button", nil, parent)
 	btn:SetHeight(24)
 	btn._checked = false
@@ -309,7 +309,7 @@ local function CreateCompactCheckbox(parent, text, tooltip, onToggle)
 	btn:SetScript("OnEnter", function(self)
 		if tooltip and _G.GameTooltip then
 			_G.GameTooltip:SetOwner(self, "ANCHOR_TOP")
-			_G.GameTooltip:SetText(text, COLORS.accent[1], COLORS.accent[2], COLORS.accent[3])
+			_G.GameTooltip:SetText(tooltipTitle or text, COLORS.accent[1], COLORS.accent[2], COLORS.accent[3])
 			_G.GameTooltip:AddLine(tooltip, 0.9, 0.9, 0.9, true)
 			_G.GameTooltip:Show()
 		end
@@ -905,8 +905,6 @@ local function BuildGeneralPage(parent)
 		{key = "itemLinkThreshold", depends = "enableItemLinkFilter", title = L["LinkThreshold"], height = 30, step = 1, low = 2, high = 6, fmt = L["LinksFmt"], factor = 1},
 		{key = "enableTradeLinkFilter", title = L["TradeLinks"], subtitle = L["TradeLinksHint"], tooltip = L["TradeLinksTooltip"]},
 		{key = "tradeLinkThreshold", depends = "enableTradeLinkFilter", title = L["LinkThreshold"], height = 30, step = 1, low = 1, high = 6, fmt = L["LinksFmt"], factor = 1},
-		{key="enableCityAdFilter", title=L["CityAdTitle"], subtitle=L["CityAdHint"]},
-		{key="enableRestBuffFilter", title=L["RestBuffTitle"], subtitle=L["RestBuffHint"]},
 		{key = "enableCFA", title = L["Achievement"], subtitle = L["SubAchievement"], tooltip = L["AchievementFilterTooltip"]},
 		{key = "enableAggressive", title = L["Aggressive"], subtitle = L["SubAggressive"], tooltip = L["AggressiveTooltip"], dangerTag = L["HighFalsePositiveTag"]},
 		{key = "enableMSF", title = L["MonsterSay"], subtitle = L["SubMonsterSay"], tooltip = L["MonsterSayFilterTooltip"]},
@@ -955,9 +953,15 @@ local function BuildGeneralPage(parent)
 			if col == 1 then
 				CreateLabel(matrix, L["Channel_"..group], "GameFontHighlight", COLORS.text):SetPoint("TOPLEFT", 14, top-5)
 			end
-			local box = CreateCompactCheckbox(matrix, "", nil, function(value)
+			local grouped = group == "party" or group == "raid" or group == "instance"
+			local title = (grouped and L["FilterGroup"] or L["General"]) .. " · " .. L["Channel_"..group]
+			local help = rule == "keyword" and L["BlackwordFilter"] or L["RepeatFilter"]
+			if grouped then
+				help = help .. "|n" .. (rule == "keyword" and L["FilterGroupTooltips"] or L["SubRepeatGroup"])
+			end
+			local box = CreateCompactCheckbox(matrix, "", help, function(value)
 				C.db.channelMatrix[group][rule] = value
-			end)
+			end, title)
 			box:SetWidth(24)
 			box:SetPoint("TOPLEFT", x+16, top)
 			cells[#cells+1] = function()
@@ -1001,9 +1005,9 @@ local function BuildGeneralPage(parent)
 		cells[#cells+1] = function() box:SetChecked(C.db.exemptions[key]) end
 	end
 	local bubble = Card(L["Bubble"], 104)
-	for i, mode in ipairs({"off", "smart", "city", "all"}) do
-		local pill = CreatePill(bubble, L["Bubble_"..mode], 124, 26, function() C:SetSetting("bubbleMode", mode) end)
-		pill:SetPoint("TOPLEFT", 14+(i-1)*132, -34)
+	for i, mode in ipairs({"off", "city", "all"}) do
+		local pill = CreatePill(bubble, L["Bubble_"..mode], 166, 26, function() C:SetSetting("bubbleMode", mode) end)
+		pill:SetPoint("TOPLEFT", 14+(i-1)*174, -34)
 		cells[#cells+1] = function() pill:SetActive(C.db.bubbleMode == mode) end
 	end
 	local zone = CreateLabel(bubble, "", "GameFontHighlightSmall", COLORS.muted)
@@ -1011,7 +1015,7 @@ local function BuildGeneralPage(parent)
 	zone:SetWidth(520)
 	SingleLine(zone)
 	function C:OnBubbleChanged()
-		zone:SetText(format(L["Zone"], self.bubbleZone or "?") .. (self.db.bubbleMode=="smart" and L["SmartZone"] or self.bubbleHidden and L["Hidden"] or ""))
+		zone:SetText(format(L["Zone"], self.bubbleZone or "?") .. (self.bubbleHidden and L["Hidden"] or ""))
 	end
 
 	AddSectionCard(L["SectionInstanceChannels"], {
@@ -1188,58 +1192,6 @@ local function CreateAllowWordsModal(page)
 	return overlay
 end
 
-local function CreatePairTesterModal(page)
-	local overlay,panel=KeywordModal(page,360)
-	CreateLabel(panel,L["Compare"],"GameFontNormalLarge",COLORS.accent):SetPoint("TOPLEFT",16,-16)
-	local a=CreateInputBox(panel,460,28,L["PairA"])
-	local b=CreateInputBox(panel,460,28,L["PairB"])
-	a:SetPoint("TOPLEFT",16,-50)
-	b:SetPoint("TOPLEFT",16,-88)
-	local sf=_G.CreateFrame("ScrollFrame",nil,panel)
-	sf:SetPoint("TOPLEFT",16,-130)
-	sf:SetSize(460,172)
-	local content=_G.CreateFrame("Frame",nil,sf)
-	content:SetWidth(460)
-	sf:SetScrollChild(content)
-	sf:EnableMouseWheel(true)
-	sf:SetScript("OnMouseWheel",function(self,d)
-		self:SetVerticalScroll(max(0,min(self:GetVerticalScrollRange(),self:GetVerticalScroll()-d*24)))
-	end)
-	local result=CreateLabel(content,"","GameFontHighlight",COLORS.text)
-	result:SetWidth(452)
-	result:SetPoint("TOPLEFT")
-	result:SetWordWrap(true)
-	local function Update()
-		local left,right=a:GetText() or "",b:GetText() or ""
-		local text=L["PairA"].." + "..L["PairB"]
-		if left~="" and right~="" then
-			local data=C:TestMessagePair(left,right)
-			if data.left then
-				local function describe(label,e)
-					return label.." · "..e.preview.."\n"..L["GuardLabel"].." · "..e.guard:gsub("|"," / ")
-				end
-				text=L[data.duplicate and "PairDuplicate" or "PairDifferent"].." · "..data.reason.."\n\n"..
-					describe(L["PairA"],data.left).."\n\n"..describe(L["PairB"],data.right)
-			else
-				text=L["PairA"].." · "..(data.a.reason or L["RuleTesterPassed"]).."\n\n"..
-					L["PairB"].." · "..(data.b.reason or L["RuleTesterPassed"])
-			end
-		end
-		result:SetText(text)
-		content:SetHeight(max(172,result:GetStringHeight() or 0))
-		sf:SetVerticalScroll(0)
-	end
-	a._onChanged,b._onChanged=Update,Update
-	CreateButton(panel,L["Close"],88,26,"default",function() overlay:Hide() end):SetPoint("BOTTOMRIGHT",-16,14)
-	function overlay:Open(text)
-		b:SetText("")
-		a:SetText(text or "")
-		self:Show()
-		Update()
-	end
-	return overlay
-end
-
 local function CreatePresetKeywordsModal(page, onImport)
 	local overlay,panel=KeywordModal(page,424)
 	CreateLabel(panel, L["KeywordPresets"], "GameFontNormalLarge", COLORS.accent):SetPoint("TOPLEFT", 16, -14)
@@ -1328,7 +1280,7 @@ local function BuildKeywordsPage(parent)
 	regexCheck:SetSize(64, 24)
 	regexCheck:SetPoint("LEFT", kwInput, "RIGHT", 10, 0)
 
-	local lesserCheck = CreateCompactCheckbox(addCard, L["LesserShort"], L["LesserBlackWordTooltip"])
+	local lesserCheck = CreateCompactCheckbox(addCard, L["LesserShort"], L["LesserBlackWordTooltip"], nil, L["LesserBlackWord"])
 	lesserCheck:SetSize(64, 24)
 	lesserCheck:SetPoint("LEFT", regexCheck, "RIGHT", 6, 0)
 
@@ -1552,7 +1504,7 @@ local function BuildKeywordsPage(parent)
 		end):SetPoint("TOPRIGHT", -12, -8)
 	end
 
-	local allowModal,pairModal
+	local allowModal
 	local chinese=C:IsChineseLocale()
 	local allowButton=CreateButton(footer,"",chinese and 92 or 108,24,"default",function()
 		allowModal=allowModal or CreateAllowWordsModal(page)
@@ -1601,13 +1553,9 @@ local function BuildKeywordsPage(parent)
 	local testTitle = CreateLabel(footer, L["RuleTesterLabel"], "GameFontNormal", COLORS.accent)
 	testTitle:SetPoint("TOPLEFT", 12, -49)
 
-	local testInput = CreateInputBox(footer, 368, 26, L["RuleTesterPlaceholder"])
+	local testInput = CreateInputBox(footer, 460, 26, L["RuleTesterPlaceholder"])
 	testInput:SetPoint("LEFT", testTitle, "RIGHT", 8, 0)
-	testInput:SetPoint("RIGHT", footer, "RIGHT", -98, 0)
-	CreateButton(footer,L["Compare"],78,26,"default",function()
-		pairModal=pairModal or CreatePairTesterModal(page)
-		pairModal:Open(testInput:GetText())
-	end):SetPoint("RIGHT",footer,"TOPRIGHT",-12,-56)
+	testInput:SetPoint("RIGHT", footer, "RIGHT", -12, 0)
 
 	local testResult = CreateLabel(footer, L["RuleTesterIdle"], "GameFontHighlightSmall", COLORS.muted)
 	testResult:SetPoint("TOPLEFT", 12, -82)
@@ -2492,7 +2440,7 @@ local function BuildLogPage(parent)
 					_G.GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
 					_G.GameTooltip:SetText(format("|c%s%s|r  |cffaaaaaa(%s)|r", color, item.player or "", C:FormatTimeAgo(item.time)))
 					_G.GameTooltip:AddLine(item.reason or L["ReasonUnknown"], 1.0, 0.72, 0.25, true)
-					_G.GameTooltip:AddLine(fullClean, 0.94, 0.95, 0.97, true)
+					_G.GameTooltip:AddLine(L["BlockedContent"].." · "..fullClean, 0.94, 0.95, 0.97, true)
 					_G.GameTooltip:Show()
 				end
 			end)

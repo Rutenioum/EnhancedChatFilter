@@ -411,10 +411,6 @@ local function ECFfilter(event,msg,player,flags,isExempt,isTrusted,guid,channelI
 	local filterString, msgLine, tooManyMarkers, emoteCount, spaced = NormalizeMessage(msg)
 
 	local db = C.db
-	if not isTrusted and not isExempt then
-		local reason,kind=S.Special(event,player,spaced)
-		if reason then return msgLine,reason,kind end
-	end
 	local learn = player and db.enableAutoLearn and Event <= 3 and not isTrusted and type(guid) == "string"
 		and guid ~= "" and B:IsReadable(channelIndex) and not C:IsPlayerAutoLearnWhitelisted(player)
 	local now
@@ -641,34 +637,30 @@ function B:CollapseRepeatedSegments(msg)
 end
 
 -- Read-only evaluation for the UI rule tester (no side effects on stats/history/repeat cache)
-function B:EvaluateMessagePreview(msg,event,skipKeyword,trusted)
+function B:EvaluateMessagePreview(msg)
 	if not B:IsReadable(msg) or type(msg) ~= "string" or msg == "" then return false end
 	local filterString, msgLine, tooManyMarkers, emoteCount, spaced = NormalizeMessage(msg)
 	local db = C.db
 
 	if C:MatchesAllowWord(msgLine) then return false end
-	if not trusted then
-		local special,kind=S.Special(event,nil,spaced)
-		if special then return true,special,kind end
-	end
-	if not trusted and db.enableSymbolFilter and tooManyMarkers then
+	if db.enableSymbolFilter and tooManyMarkers then
 		return true, L["ReasonTooManySymbols"], "symbol"
 	end
-	if not trusted and db.enableEmoteTagFilter and emoteCount >= db.emoteTagThreshold then
+	if db.enableEmoteTagFilter and emoteCount >= db.emoteTagThreshold then
 		return true, format(L["ReasonTooManyEmotes"], emoteCount), "emoteTag"
 	end
-	local reason = not trusted and ItemLinkReason(msg)
+	local reason = ItemLinkReason(msg)
 	if reason then return true, reason, "itemLink" end
-	reason = not trusted and TradeLinkReason(msg)
+	reason = TradeLinkReason(msg)
 	if reason then return true, reason, "tradeLink" end
-	if not trusted and db.enableAggressive and (msg:find("|Hjournal") or msg:find("|HclubTicket")) then
+	if db.enableAggressive and (msg:find("|Hjournal") or msg:find("|HclubTicket")) then
 		return true, L["ReasonJournalClubLink"], "aggressive"
 	end
 
 	local count = 0
 	local lesserKeywords = {}
 	for k,v in pairs(db.blackWordList) do
-		if not skipKeyword and MatchesWord(v, k, filterString, msgLine, spaced) then
+		if MatchesWord(v, k, filterString, msgLine, spaced) then
 			if v.lesser then
 				count = count + 1
 				lesserKeywords[#lesserKeywords+1] = k
@@ -866,33 +858,11 @@ local function Relationships(guid)
 	return friend or guild or group,(ex.friends and friend) or (ex.guild and guild) or (ex.group and group)
 end
 
-local function BubbleEvent(event)
-	return C.db.bubbleMode=="smart" and (event=="CHAT_MSG_SAY" or event=="CHAT_MSG_YELL")
-end
-
-local function WatchBubble(event,msg,player,_,_,_,flags,_,_,_,_,_,guid)
-	if C:IsPaused() or not BubbleEvent(event) or not B:IsReadable(msg) or type(msg)~="string" then return end
-	if not B:IsReadable(player) then player=nil end
-	if not B:IsReadable(guid) then guid=nil end
-	if not B:IsReadable(flags) then flags=nil end
-	if flags=="GM" or flags=="DEV" or player=="" then return end
-	if IsMine(player and Ambiguate(player,"none"),guid) then return B.BubbleGuard:Register(msg,true) end
-	local trusted,exempt=Relationships(guid)
-	if (player and C:IsPlayerManuallyBlocked(player)) or B:EvaluateMessagePreview(msg,event,
-		exempt or not C:IsChannelRuleEnabled("say","keyword"),trusted) then
-		B.BubbleGuard:Register(msg,false)
-	end
-end
-for _,event in ipairs({"CHAT_MSG_SAY","CHAT_MSG_YELL"}) do
-	B:AddEventScript(event,function(_,e,...) pcall(WatchBubble,e,...) end)
-end
-
 local function EvaluateChat(event, msg, lineReadable, player, language, display, channel, flags, _, channelIndex, base, _, _, guid)
 	if not B:IsReadable(flags) then flags = nil end
 	if not B:IsReadable(guid) then guid = nil end
 	if not B:IsReadable(channelIndex) then channelIndex = nil end
 	local readable = B:IsReadable(msg)
-	local bubble = BubbleEvent(event) and readable
 	local emote = event=="CHAT_MSG_EMOTE" or event=="CHAT_MSG_TEXT_EMOTE"
 	if emote and guid and guid~="" and not guid:match("^Player%-") then return end
 	local original=msg
@@ -904,9 +874,7 @@ local function EvaluateChat(event, msg, lineReadable, player, language, display,
 		end
 		local manual = player ~= "" and flags ~= "GM" and flags ~= "DEV" and C:IsPlayerManuallyBlocked(player)
 		player = Ambiguate(player, "none")
-		if bubble and IsMine(player,guid) then B.BubbleGuard:Register(msg,true); return end
 		if manual and player ~= playerName then
-			if bubble then B.BubbleGuard:Register(msg,false) end
 			if event == "CHAT_MSG_WHISPER" and C.db.enableBlockAutoReply == true then
 				pcall(ReplyToBlockedWhisper, player)
 			end
@@ -927,12 +895,10 @@ local function EvaluateChat(event, msg, lineReadable, player, language, display,
 		return
 	end
 	if not player and IsMine(nil,guid) then
-		if bubble then B.BubbleGuard:Register(msg,true) end
 		return
 	end
 	if next(C.db.allowWordList) and C:MatchesAllowWord(select(2,NormalizeMessage(msg))) then return end
 	if player and C.db.enableLanguage and B:IsReadable(language) and not availableLanguages[language] then
-		if bubble then B.BubbleGuard:Register(msg,false) end
 		RecordBlockedHistory(player, guid, original, event, L["ReasonLanguage"], "language")
 		return true
 	end
@@ -944,7 +910,6 @@ local function EvaluateChat(event, msg, lineReadable, player, language, display,
 			blockedPlayers[player] = blockedPlayers[player] + 1
 			blockedMsgs[result] = blockedMsgs[result] + 1
 		end
-		if bubble then B.BubbleGuard:Register(msg,false) end
 		RecordBlockedHistory(player or L["SecretPlayerPlaceholder"], guid, original, event, reason, reasonType, keys)
 		return true
 	elseif collapsed then

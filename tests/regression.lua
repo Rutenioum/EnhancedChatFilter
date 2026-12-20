@@ -562,7 +562,7 @@ test('repair invalid fields without losing custom choices',function()
   systemWordList={['']=true,[3]=true},crossRepeatWindow=900,bubbleMode=2})
  assert(not c.db.channelMatrix.say.keyword and c.db.channelMatrix.party['repeat'])
  assert(c.db.exemptions.friends and c.db.exemptions.guild and not next(c.db.systemWordList))
- assert(c.db.crossRepeatWindow==60 and c.db.bubbleMode=='smart')
+ assert(c.db.crossRepeatWindow==60 and c.db.bubbleMode=='city')
  c:SetSetting('crossRepeatWindow',1)
  assert(c.db.crossRepeatWindow==5)
 end)
@@ -701,8 +701,7 @@ test('bubble cities, zone transitions and original value',function()
  env.C_CVar.SetCVar=function(k,v) assert(k=='chatBubbles'); writes[#writes+1]=v end
  fire('ZONE_CHANGED')
  assert(#writes==0)
- assert(c.db.bubbleMode=='smart')
- c:HandleSlashCommand('bubble')
+ assert(c.db.bubbleMode=='city')
  for _,zone in ipairs({'暴风城','奧格瑪','STORMWIND City'}) do
   env.zone=zone
   fire('ZONE_CHANGED_NEW_AREA')
@@ -1181,7 +1180,7 @@ test('live rule tester shows shortened text without logging',function()
  local c,_,env=setup()
  assert(c:ShowUI('keywords'))
  for _,w in ipairs(env.widgets) do
-  if w._kind=='EditBox' and w:GetWidth()==368 and w._onChanged then
+  if w._kind=='EditBox' and w:GetWidth()==460 and w._onChanged then
    w:SetText('来奶萨来奶萨')
    w._onChanged(w,w:GetText())
   end
@@ -1405,14 +1404,14 @@ test('Chinese packs validate, preserve disabled words and skip duplicates',funct
   local added,skipped=c:ImportKeywordPresets({'enchant'})
   assert(added==19 and skipped==1)
   added,skipped=c:ImportKeywordPresets()
-  assert(added==34 and skipped==20)
+  assert(added==36 and skipped==20)
   assert(c.db.blackWordList['附魔'].disabled and c.db.blackWordList['附魔'].count==9 and not c.db.blackWordList['附魔'].lesser)
   assert(c.db.blackWordList[locale=='zhCN' and '代.+练' or '代.+練'].regex)
   added,skipped=c:ImportKeywordPresets()
-  assert(added==0 and skipped==54)
+  assert(added==0 and skipped==56)
   local packs=c:GetKeywordPresets()
   assert(#packs==4 and packs[4].id=='guild' and packs[4].defaultChecked==false)
-  assert(c:ImportKeywordPresets({guild=true})==8 and c:GetGeneralStats().keywordCount==62)
+  assert(c:ImportKeywordPresets({guild=true})==8 and c:GetGeneralStats().keywordCount==64)
  end
 end)
 
@@ -1437,7 +1436,7 @@ test('new tabs, menu commands and localized preset controls',function()
   else
    assert(click(locale=='zhCN' and '常用预设' or '常用預設'))
    assert(click(locale=='zhCN' and '合并导入' or '合併匯入'))
-   assert(c:GetGeneralStats().keywordCount==54)
+   assert(c:GetGeneralStats().keywordCount==56)
   end
   c:HandleSlashCommand('faq')
   assert(click('FAQ'))
@@ -1917,14 +1916,22 @@ local function clickWidget(env,text,width)
  return w
 end
 
-test('smart bubble migration runs exactly once',function()
+test('city default, stale config cleanup and bubble rotation',function()
+ local c=setup(false,{bubbleCityMigrated=true,bubbleMode='smart',enableCityAdFilter=true,enableRestBuffFilter=true})
+ assert(c.db.bubbleMode=='city' and c.db.enableCityAdFilter==nil and c.db.enableRestBuffFilter==nil)
+ c:SetSetting('bubbleMode','smart')
+ assert(c.db.bubbleMode=='city' and c:GetGeneralStats().totalFilters==19)
+ for _,mode in ipairs({'all','off','city'}) do
+  c:HandleSlashCommand('bubble')
+  assert(c.db.bubbleMode==mode)
+ end
  for _,mode in ipairs({'off','all'}) do
   local c=setup(false,{bubbleMode=mode})
-  assert(c.db.bubbleMode=='smart' and c.db.bubbleCityMigrated)
+  assert(c.db.bubbleMode=='city' and c.db.bubbleCityMigrated)
   c:SetSetting('bubbleMode',mode)
   assert(setup(false,c.db).db.bubbleMode==mode)
  end
- assert(setup(false,{bubbleCityMigrated=true,bubbleMode=8}).db.bubbleMode=='smart')
+ assert(setup(false,{bubbleCityMigrated=true,bubbleMode=8}).db.bubbleMode=='city')
 end)
 
 test('language follows client, persists and selects matching presets',function()
@@ -1948,15 +1955,15 @@ test('overview stats, log shortcut and language selection',function()
  c:AddBlackWord('hello')
  assert(c:ShowUI('general'))
  local old=c:GetGeneralStats()
- assert(old.totalFilters==21)
+ assert(old.totalFilters==19)
  local function label(text)
   for _,v in ipairs(env.labels) do if v:GetText()==text then return v end end
   error('missing '..text)
  end
  label('关键词：1 条')
- local filter=label('已启用过滤：'..old.enabledFilters..' / 21')
+ local filter=label('已启用过滤：'..old.enabledFilters..' / 19')
  c:SetSetting('enableEmoteTagFilter',false)
- assert(filter:GetText()=='已启用过滤：'..(old.enabledFilters-1)..' / 21')
+ assert(filter:GetText()=='已启用过滤：'..(old.enabledFilters-1)..' / 19')
  local notice
  env.print=function(t) notice=t end
  local lang=clickWidget(env,'自动（简体中文）  ›')
@@ -2421,12 +2428,18 @@ test('Unicode ornaments, invisible controls, word and numeric boundaries',functi
  for _,msg in ipairs({'LFM','FMS','115敏','鞋80'}) do assert(not c:TestMessage(msg).blocked,msg) end
 end)
 
-test('pair preview guards prices, group numbers, item IDs and short texts',function()
- local c,chat=setup()
- local function compare(a,b,expected)
-  local v=c:TestMessagePair(a,b)
-  assert(v.duplicate==expected,a..' '..b..' '..tostring(v.reason))
+test('repeat guards prices, group numbers, item IDs and short texts',function()
+ local c,chat,_,_,_,_,base=setup()
+ local rules=base.SmartRules
+ local function entry(msg)
+  local _,line=rules.Normalize(msg)
+  return rules.Entry(line,msg)
  end
+ local function compare(a,b,expected)
+  local result,extra=rules.Compare(entry(a),entry(b))
+  assert(result==expected and extra==nil,a..' '..b)
+ end
+ compare('卖水1.5G','卖水1.6G',false)
  compare('收水1.5','收水15',false)
  compare('4=1','4=2',false)
  compare('来1','来2',false)
@@ -2482,30 +2495,8 @@ test('KMP partial tails and symbol compression leave escape tokens intact',funct
  end
 end)
 
-test('city rules, exclusions and adjacent split ads',function()
- local c,chat,env,_,_,fire=setup()
- local ad='来料代工 胸4属性 鞋8速度 手15敏捷'
- assert(c:TestMessage(ad).reasonType=='cityAd')
- assert(not c:TestMessage('怎么选'..ad).blocked)
- for _,p in ipairs({'1G','1.0g','①G','壹金','一金','1金'}) do assert(c:TestMessage('卖水'..p).blocked,p) end
- for _,p in ipairs({'11G','0.1G','1G50银','1金50银'}) do assert(not c:TestMessage('卖水'..p).blocked,p) end
- assert(not chat('CHAT_MSG_CHANNEL','卖水1G',1))
- assert(not chat('CHAT_MSG_SAY','附',2))
- assert(chat('CHAT_MSG_EMOTE','魔来料代工',3))
- assert(not chat('CHAT_MSG_SAY','全图',4,nil,'Next'))
- fire('PLAYER_ENTERING_WORLD')
- assert(not chat('CHAT_MSG_SAY','纸免费代工',5,nil,'Next'))
-end)
-
-test('resting only and emote name/NPC exclusions',function()
- local c,chat,env=setup()
- env.IsResting=function() return true end
- assert(not c:TestMessage('buff').blocked)
- c:SetSetting('enableRestBuffFilter',true)
- for _,s in ipairs({'buf','b u f f','buffpls','buffqs','求王者'}) do assert(c:TestMessage(s).blocked,s) end
- for _,s in ipairs({'debuff','buffer','debuffs'}) do assert(not c:TestMessage(s).blocked,s) end
- env.IsResting=function() return false end
- assert(not c:TestMessage('buff').blocked)
+test('emote sender name and NPC exclusions',function()
+ local c,chat=setup()
  c:AddBlackWord('Other')
  assert(not chat('CHAT_MSG_TEXT_EMOTE','Other waves',1))
  assert(not chat('CHAT_MSG_EMOTE','Other',2,'Creature-1'))
@@ -2534,53 +2525,6 @@ test('manual block precedes allow channels and words, including hidden subscript
  assert(send('spam okay','World',3) and c.blockedHistory[1].reasonType=='manualPlayer')
 end)
 
-test('smart bubble ownership, restrictions, prefixes and expiry',function()
- local c,chat,env,_,_,fire,b=setup()
- local guard=b.BubbleGuard
- local text='免费代工全图纸'
- local protected,forbidden=false,false
- local f={alpha=0.7,String={GetText=function() return text end},
-  IsProtected=function() return protected end,GetAlpha=function(self) return self.alpha end,
-  SetAlpha=function(self,v) self.alpha=v end}
- local frame={IsForbidden=function() return forbidden end,GetChildren=function() return f end}
- env.C_ChatBubbles={GetAllChatBubbles=function() return {frame} end}
- c:AddBlackWord('代工')
- assert(chat('CHAT_MSG_SAY',text,1))
- guard:Refresh()
- assert(f.alpha==0)
- assert(not chat('CHAT_MSG_YELL',text,2,nil,'Self') and f.alpha==0.7)
- env.now=116
- guard:Refresh()
- fire('CHAT_MSG_SAY',text..'|Hspell:1|h[附魔]|h','Other')
- guard:Refresh()
- assert(f.alpha==0 and c.sessionBlockedCount==1)
- text='免费代…'
- guard:Refresh()
- assert(f.alpha==0)
- c:SetPaused(true)
- assert(f.alpha==0.7)
- c:SetPaused(false)
- text='代工免费'
- protected=true
- fire('CHAT_MSG_YELL',text,'Other')
- guard:Refresh()
- assert(f.alpha==0.7)
- protected,forbidden=false,true
- guard:Refresh()
- assert(f.alpha==0.7)
- forbidden=false
- guard:Refresh()
- assert(f.alpha==0)
- env.now=132
- guard:Refresh()
- assert(f.alpha==0.7)
- fire('CHAT_MSG_YELL',{secret=true},'Other')
- fire('CHAT_MSG_YELL',text,'Other')
- guard:Refresh()
- c:SetSetting('bubbleMode','off')
- assert(f.alpha==0.7)
-end)
-
 test('localized titles, minimap feedback and footer geometry',function()
  for locale,name in pairs({enUS='EnhancedChatFilter Forever',zhCN='拯救世界频道 (ECF)',zhTW='拯救世界頻道 (ECF)'}) do
   local c,_,env=setup(false,nil,false,false,true,locale)
@@ -2596,42 +2540,38 @@ test('localized titles, minimap feedback and footer geometry',function()
    local allow=clickWidget(env,'Allow (0)',108)
    assert(allow._point[2]==-12)
    assert(widget(env,nil,452))
-   local sample=widget(env,nil,368)
-   sample:SetText('first')
-   local compare=clickWidget(env,'Compare',78)
-   assert(compare._point[4]==-12 and sample._point[4]==-98)
-   local found=false
-   for _,w in ipairs(env.widgets) do if w._kind=='EditBox' and w:GetText()=='first' and w:GetWidth()==460 then found=true end end
-   assert(found)
+   local sample=widget(env,nil,460)
+   assert(sample._point[1]=='RIGHT' and sample._point[4]==-12)
+   c:ShowUI('general')
+   for i,label in ipairs({'Leave unchanged','Hide in cities','Hide everywhere'}) do
+    local pill=widget(env,label,166)
+    assert(pill._point[2]==14+(i-1)*174)
+   end
   end
  end
 end)
 
-test('independent bubble listener respects flags, own GUID and allow words',function()
- local c,_,env,_,_,fire,b=setup()
- local calls={}
- b.BubbleGuard.Register=function(_,text,mine) calls[#calls+1]={text,mine} end
- env.UnitGUID=function() return 'Player-self' end
- c:AddBlackWord('spam')
- c:SetAllowWordsFromText('okay')
- local function emit(msg,flag,guid)
-  fire('CHAT_MSG_SAY',msg,'Other','Common','','',flag,0,0,'',0,51,guid)
+test('Chinese preset counts, combo badges and water price boundaries',function()
+ for locale,word in pairs({zhCN='卖水',zhTW='賣水'}) do
+  local c,chat=setup(false,nil,false,false,true,locale)
+  assert(not c:TestMessage(word..'1G').blocked)
+  local sizes={20,10,26,8}
+  local packs=c:GetKeywordPresets()
+  assert(#packs==4)
+  for i,pack in ipairs(packs) do
+   assert(#(pack.normal or {})+#(pack.lesser or {})+#(pack.regex or {})==sizes[i])
+  end
+  assert(c:ImportKeywordPresets()==56)
+  local list=c:GetBlackWordEntries('normal','&')
+  assert(#list==5)
+  for _,v in ipairs(list) do assert(v.combo) end
+  for i,price in ipairs({'1G','①金','11G','21金'}) do
+   local msg=word..price
+   local expected=i<=2
+   assert(c:TestMessage(msg).blocked==expected,msg)
+   assert((not not chat('CHAT_MSG_SAY',msg,i,nil,'Seller'..i))==expected,msg)
+  end
  end
- emit('spam','GM','Player-gm')
- emit('spam okay','','Player-X')
- assert(#calls==0)
- emit('spam','','Player-self')
- assert(#calls==1 and calls[1][2])
- emit('spam','','Player-X')
- assert(#calls==2 and not calls[2][2] and c.sessionBlockedCount==0)
-end)
-
-test('combo preset import, list badge state and decimal price guards',function()
- local c=setup()
- assert(c:ImportKeywordPresets()==54)
- local list=c:GetBlackWordEntries('normal','&')
- assert(#list==3 and list[1].combo and list[2].combo and list[3].combo)
- assert(c:TestMessagePair('卖水1.5G','卖水1.6G').duplicate==false)
 end)
 
 print(string.format('%d/%d passed',total-failures,total))

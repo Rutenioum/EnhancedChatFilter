@@ -27,8 +27,8 @@ local defaults = {
 	enableSymbolFilter = true,
 	enableSystemFilter = true, enableUIErrorsFilter = true, systemWordList = {},
 	hidePublicInDungeon = false, hidePublicInBattleground = false, instanceHiddenChannels = {},
-	enableCityAdFilter = true, enableRestBuffFilter = false, allowChannelList = {}, allowWordList = {},
-	bubbleMode = "smart", bubbleCityMigrated = true, language = "auto",
+	allowChannelList = {}, allowWordList = {},
+	bubbleMode = "city", bubbleCityMigrated = true, language = "auto",
 	enableBlockAutoReply = false, blockAutoReplyText = "",
 	enableEmoteTagFilter = true, emoteTagThreshold = 3,
 	enableCrossRepeat = false, crossRepeatWindow = 15,
@@ -475,7 +475,7 @@ B:AddInitScript(function()
 		if C.db[k] == nil then C.db[k] = CopyDefaults(v) end
 	end
 	local db = C.db
-	for _, key in ipairs({"enableCityAdFilter", "enableRestBuffFilter", "hidePublicInDungeon", "hidePublicInBattleground", "enableBlockAutoReply", "enableEmoteTagFilter", "enableAutoLearn", "enableItemLinkFilter", "enableTradeLinkFilter", "enableSymbolFilter", "enableSystemFilter", "enableUIErrorsFilter", "enableCrossRepeat", "enableMergeRepeat", "enableBurstFilter", "blackWordFilterGroup", "repeatFilterGroup"}) do
+	for _, key in ipairs({"hidePublicInDungeon", "hidePublicInBattleground", "enableBlockAutoReply", "enableEmoteTagFilter", "enableAutoLearn", "enableItemLinkFilter", "enableTradeLinkFilter", "enableSymbolFilter", "enableSystemFilter", "enableUIErrorsFilter", "enableCrossRepeat", "enableMergeRepeat", "enableBurstFilter", "blackWordFilterGroup", "repeatFilterGroup"}) do
 		if type(db[key]) ~= "boolean" then db[key] = defaults[key] end
 	end
 	local saved, seen = {}, {}
@@ -519,7 +519,7 @@ B:AddInitScript(function()
 	for word, enabled in pairs(db.systemWordList) do
 		if type(word) ~= "string" or Trim(word) == "" or enabled ~= true then db.systemWordList[word] = nil end
 	end
-	if migrateBubble or (db.bubbleMode ~= "smart" and db.bubbleMode ~= "off" and db.bubbleMode ~= "city" and db.bubbleMode ~= "all") then
+	if migrateBubble or (db.bubbleMode ~= "off" and db.bubbleMode ~= "city" and db.bubbleMode ~= "all") then
 		db.bubbleMode = defaults.bubbleMode
 	end
 	db.bubbleCityMigrated = true
@@ -638,9 +638,8 @@ function C:SetSetting(key, value)
 		C.db[key] = value == true
 		C:RefreshInstancePublicChannels(true)
 	elseif key == "bubbleMode" then
-		if value ~= "smart" and value ~= "off" and value ~= "city" and value ~= "all" then return end
+		if value ~= "off" and value ~= "city" and value ~= "all" then return end
 		if value == C.db.bubbleMode then return end
-		if C.db.bubbleMode == "smart" then B.BubbleGuard:RestoreAll() end
 		C.db.bubbleMode = value
 		C:ApplyBubbleMode(value == "off")
 	elseif key == "crossRepeatWindow" then
@@ -661,7 +660,6 @@ function C:SetSetting(key, value)
 end
 
 local GENERAL_FILTER_KEYS = {
-	"enableCityAdFilter", "enableRestBuffFilter",
 	"hidePublicInDungeon", "hidePublicInBattleground",
 	"enableDND", "enableSymbolFilter", "enableEmoteTagFilter",
 	"enableItemLinkFilter", "enableTradeLinkFilter",
@@ -788,8 +786,8 @@ function C:GetKeywordPresets()
 		{id="ads", title=L["PresetAds"], defaultChecked=true,
 			regex=tw and {"代.+練"}
 				or {"代.+练"},
-			normal=tw and {"全需","打工到位","打工已滿","點菜","睡袋任務","紅果隊","野外睡袋","包畢業","帶刷","躺屍","出租自己","FS大水","採蓮","包JJ"}
-				or {"全需","打工到位","打工已满","点菜","睡袋任务","红果队","野外睡袋","包毕业","带刷","躺尸","出租自己","FS大水","采莲","包JJ"},
+			normal=tw and {"全需","打工到位","打工已滿","點菜","睡袋任務","紅果隊","野外睡袋","包畢業","帶刷","躺屍","出租自己","FS大水","賣水&1G","賣水&1金","採蓮","包JJ"}
+				or {"全需","打工到位","打工已满","点菜","睡袋任务","红果队","野外睡袋","包毕业","带刷","躺尸","出租自己","FS大水","卖水&1G","卖水&1金","采莲","包JJ"},
 			lesser=tw and {"VX","大哥","效率","歡迎諮詢","消費","現貨","老闆","工作室","包教"}
 				or {"VX","大哥","效率","欢迎咨询","消费","现货","老板","工作室","包教"},
 		},
@@ -932,8 +930,6 @@ function C:ImportBlackWords(value)
 	end
 	return true, added, failed, L["ImportSuccess"]
 end
-
-function C:TestMessagePair(a,b) return B:EvaluatePairPreview(a,b) end
 
 function C:TestMessage(msg)
 	if not B.EvaluateMessagePreview then
@@ -1243,7 +1239,6 @@ C.filterErrorCount = 0
 function C:IsPaused() return self.paused end
 function C:SetPaused(value)
 	self.paused = not not value
-	if self.paused then B.BubbleGuard:RestoreAll() end
 	self:UpdateMinimapIcon()
 	self:RefreshInstancePublicChannels()
 	self.filterErrorCount = 0
@@ -1291,7 +1286,7 @@ function C:HandleSlashCommand(msg)
 		C:TogglePaused()
 		print("|cffff9933ECF|r", L[C.paused and "Paused" or "Resumed"])
 	elseif cmd == "bubble" then
-		local mode = ({off = "smart", smart = "city", city = "all", all = "off"})[C.db.bubbleMode]
+		local mode = ({off = "city", city = "all", all = "off"})[C.db.bubbleMode]
 		C:SetSetting("bubbleMode", mode)
 		print(L["Bubble"], L["Bubble_" .. mode])
 	elseif cmd == "sys" then
