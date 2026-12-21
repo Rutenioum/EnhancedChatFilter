@@ -740,37 +740,64 @@ end
 
 local publicNames = {"世界","交易","综合","綜合","寻求组队","尋求組隊","大脚","大腳",
 	"world","trade","general","lookingforgroup","lfg"}
+local function ChannelBaseLower(name)
+	return name:gsub("^%s*%d+%.%s*", ""):lower()
+end
+
 local function IsManagedPublicChannel(name)
 	if type(name) ~= "string" or C:IsChannelAllowed(name) then return false end
-	name = name:gsub("^%s*%d+%.%s*", ""):lower()
+	name = ChannelBaseLower(name)
 	for _, word in ipairs(publicNames) do
 		if name:find(word, 1, true) then return true end
 	end
 	return false
 end
 
+local function WindowContains(target, ok, ...)
+	if not ok then return nil end
+	for i = 1, select("#", ...) do
+		local item = select(i, ...)
+		if B:IsReadable(item) and type(item) == "string" and ChannelBaseLower(item) == target then
+			return true
+		end
+	end
+	return false
+end
+
+local function HasWindowChannel(index, name)
+	if not GetChatWindowChannels then return nil end
+	return WindowContains(ChannelBaseLower(name), pcall(GetChatWindowChannels, index))
+end
+
 local function ChangeChannel(index, name, restore)
-	local function Try(api, target)
+	if HasWindowChannel(index, name) == restore then return true end
+	local frame = _G["ChatFrame"..index]
+	local method = restore and "AddChannel" or "RemoveChannel"
+	local function Try(api, target, raw)
 		if not api or not target then return false end
 		local ok, result = pcall(api, target, name)
-		return ok and B:IsReadable(result) and result ~= false
+		-- Wrappers can return nil on both success and failure. Verify the actual subscription.
+		if GetChatWindowChannels then return HasWindowChannel(index, name) == restore end
+		if not ok or not B:IsReadable(result) or result == false then return false end
+		return not restore or (raw and result ~= nil) or false
 	end
-	if restore then
-		return Try(ChatFrame_AddChannel, _G["ChatFrame"..index]) or Try(AddChatWindowChannel, index)
-	end
-	return Try(ChatFrame_RemoveChannel, _G["ChatFrame"..index]) or Try(RemoveChatWindowChannel, index)
+	if Try(_G["ChatFrame_"..method], frame)
+		or Try(frame and frame[method], frame)
+		or Try(ChatFrameUtil and ChatFrameUtil[method], frame) then return true end
+	if restore then return Try(AddChatWindowChannel, index, true) end
+	return Try(RemoveChatWindowChannel, index, true)
 end
 
 local function HideInstanceChannels(saved)
 	if not GetChatWindowChannels then return end
 	local seen = {}
-	for _, entry in ipairs(saved) do seen[entry.frame..":"..entry.channel:lower()] = true end
+	for _, entry in ipairs(saved) do seen[entry.frame..":"..ChannelBaseLower(entry.channel)] = true end
 	local function Scan(index, ok, ...)
 		if not ok then return end
 		for i = 1, select("#", ...) do
 			local name = select(i, ...)
 			if B:IsReadable(name) and IsManagedPublicChannel(name) and ChangeChannel(index, name, false) then
-				local key = index..":"..name:lower()
+				local key = index..":"..ChannelBaseLower(name)
 				if not seen[key] then
 					saved[#saved+1] = {frame=index, channel=name}
 					seen[key] = true
@@ -781,14 +808,49 @@ local function HideInstanceChannels(saved)
 	for index = 1, NUM_CHAT_WINDOWS or 10 do Scan(index, pcall(GetChatWindowChannels, index)) end
 end
 
+local restoreToken, restoring, pendingNotice = 0, false, false
+
 function C:RestoreInstanceChannels()
+	if restoring then return end
+	restoring = true
 	local saved = self.db.instanceHiddenChannels
 	for i = #saved, 1, -1 do
 		local entry = saved[i]
 		if ChangeChannel(entry.frame, entry.channel, true) then table.remove(saved, i) end
 	end
 	self.instancePublicHidden = false
+	restoring = false
+	if #saved == 0 then restoreToken = restoreToken + 1 end
 end
+
+local function RetryRestoreChannels(announce)
+	if not C.db or C.instancePublicHidden or restoring then return end
+	local saved = C.db.instanceHiddenChannels
+	if #saved == 0 then return end
+	C:RestoreInstanceChannels()
+	if C.OnInstanceChannelsChanged then pcall(C.OnInstanceChannelsChanged, C) end
+	if #saved == 0 then
+		pendingNotice = false
+		if announce then print("|cffff9933ECF|r", L["ChannelsRestored"]) end
+	end
+end
+
+local function ScheduleRestoreRetry()
+	if not C_Timer or not C_Timer.After then return end
+	restoreToken = restoreToken + 1
+	local token = restoreToken
+	local function Retry()
+		if token == restoreToken then RetryRestoreChannels(true) end
+	end
+	C_Timer.After(1.5, Retry)
+	C_Timer.After(4, Retry)
+end
+
+local function OnChannelEvent()
+	RetryRestoreChannels(true)
+end
+B:AddEventScript("CHAT_MSG_CHANNEL_NOTICE", OnChannelEvent)
+B:AddEventScript("CHANNEL_UI_UPDATE", OnChannelEvent)
 
 function C:RefreshInstancePublicChannels()
 	local kind, previous = CurrentInstanceKind(), self.instancePublicHidden
@@ -799,6 +861,8 @@ function C:RefreshInstancePublicChannels()
 	self.instancePublicHidden = hide
 	local saved = self.db.instanceHiddenChannels
 	if hide then
+		pendingNotice = false
+		restoreToken = restoreToken + 1
 		for i=#saved,1,-1 do
 			local entry=saved[i]
 			if self:IsChannelAllowed(entry.channel) and ChangeChannel(entry.frame,entry.channel,true) then table.remove(saved,i) end
@@ -806,11 +870,14 @@ function C:RefreshInstancePublicChannels()
 		HideInstanceChannels(saved)
 	elseif #saved > 0 then
 		self:RestoreInstanceChannels()
+		if #saved > 0 then ScheduleRestoreRetry() end
 	end
 	if hide and not previous then
 		print("|cffff9933ECF|r", L[kind == "dungeon" and "DungeonHidden" or "BattlegroundHidden"])
-	elseif previous and not hide then
-		print("|cffff9933ECF|r", L[#saved == 0 and "ChannelsRestored" or "ChannelsPending"])
+	elseif not hide and (previous or (pendingNotice and #saved == 0)) then
+		-- A zone refresh can finish a pending restore before the channel notice arrives.
+		pendingNotice = #saved > 0
+		print("|cffff9933ECF|r", L[pendingNotice and "ChannelsPending" or "ChannelsRestored"])
 	end
 	if self.OnInstanceChannelsChanged then pcall(self.OnInstanceChannelsChanged, self) end
 end

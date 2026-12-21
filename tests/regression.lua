@@ -2326,13 +2326,17 @@ test('public channels follow instance settings and original windows',function()
  env.NUM_CHAT_WINDOWS=2
  env.ChatFrame1={id=1}
  env.ChatFrame2={id=2}
- env.GetChatWindowChannels=function(i)
-  if i==1 then return '4. 大脚世界频道',1,'Private',2,'Trade',3 end
-  return 'Trade',1,'綜合',2,{secret=true}
+ local windows={{'4. 大脚世界频道',1,'Private',2,'Trade',3},{'Trade',1,'綜合',2,{secret=true}}}
+ env.GetChatWindowChannels=function(i) return unpack(windows[i]) end
+ env.ChatFrame_RemoveChannel=function(frame,name)
+  local list=windows[frame.id]
+  for i,value in ipairs(list) do
+   if value==name then table.remove(list,i); removed[frame.id..name]=true; return end
+  end
  end
- env.ChatFrame_RemoveChannel=function(frame,name) removed[frame.id..name]=true end
  env.ChatFrame_AddChannel=function(frame,name)
   assert(removed[frame.id..name])
+  table.insert(windows[frame.id],name)
   added[#added+1]=frame.id..name
  end
  fire('PLAYER_ENTERING_WORLD')
@@ -2381,20 +2385,167 @@ test('saved subscriptions survive failed restores and retry outdoors',function()
  env.AddChatWindowChannel=function() return false end
  fire('PLAYER_ENTERING_WORLD')
  assert(#saved==1)
- env.AddChatWindowChannel=function(index,name) assert(index==2 and name=='General') end
+ env.AddChatWindowChannel=function(index,name) assert(index==2 and name=='General'); return true end
  fire('PLAYER_ENTERING_WORLD')
  assert(#saved==0)
  env.NUM_CHAT_WINDOWS=2
  env.GetInstanceInfo=function() error('missing') end
  env.IsInInstance=function() return true,'party' end
- env.GetChatWindowChannels=function(index) if index==2 then return 'LookingForGroup' end end
- env.RemoveChatWindowChannel=function(i,name) assert(i==2 and name=='LookingForGroup') end
+ local channel='LookingForGroup'
+ env.GetChatWindowChannels=function(index) if index==2 then return channel end end
+ env.RemoveChatWindowChannel=function(i,name) assert(i==2 and name==channel); channel=nil end
  c:SetSetting('hidePublicInDungeon',true)
  assert(#saved==1)
  env.IsInInstance=function() return true,'arena' end
- env.AddChatWindowChannel=function(i,name) assert(i==2 and name=='LookingForGroup') end
+ env.AddChatWindowChannel=function(i,name) assert(i==2 and name=='LookingForGroup'); channel=name end
  fire('ZONE_CHANGED_NEW_AREA')
  assert(#saved==0 and not c.instancePublicHidden)
+end)
+
+local function channelScenario()
+ local c,_,env,_,_,fire,base=setup()
+ local state={kind='pvp',names={'综合','4. 大脚世界频道','交易'},ready={},jobs={},notes={},calls=0}
+ env.GetInstanceInfo=function() return 'zone',state.kind end
+ env.GetChatWindowChannels=function() return unpack(state.names) end
+ env.ChatFrame_RemoveChannel=function(_,name)
+  for i,v in ipairs(state.names) do if v==name then table.remove(state.names,i); return end end
+ end
+ env.ChatFrame_AddChannel=function(_,name)
+  state.calls=state.calls+1
+  if state.ready[name] then table.insert(state.names,name) end
+ end
+ env.C_Timer.After=function(delay,fn) state.jobs[delay]=fn end
+ env.print=function(_,msg) table.insert(state.notes,msg) end
+ c:SetSetting('hidePublicInBattleground',true)
+ state.saved=c.db.instanceHiddenChannels
+ assert(#state.saved==3 and #state.names==0)
+ state.L=base.locales.zhCN
+ function state:leave()
+  self.kind='none'
+  fire('PLAYER_ENTERING_WORLD')
+ end
+ return state,env,fire,c
+end
+
+test('nil add keeps pending channels until both notice events complete the restore',function()
+ local s,env,fire,c=channelScenario()
+ local refreshed=0
+ c.OnInstanceChannelsChanged=function() refreshed=refreshed+1 end
+ s:leave()
+ assert(#s.saved==3 and #s.names==0 and s.notes[2]==s.L.ChannelsPending)
+ s.ready['综合'],s.ready['4. 大脚世界频道']=true,true
+ fire('CHAT_MSG_CHANNEL_NOTICE')
+ assert(#s.names==2 and #s.saved==1 and s.saved[1].channel=='交易' and #s.notes==2)
+ s.ready['交易']=true
+ fire('CHANNEL_UI_UPDATE')
+ assert(#s.names==3 and #s.saved==0 and s.notes[3]==s.L.ChannelsRestored and refreshed==3)
+ local calls=s.calls
+ fire('CHANNEL_UI_UPDATE')
+ fire('CHAT_MSG_CHANNEL_NOTICE')
+ s.jobs[1.5](); s.jobs[4]()
+ assert(#s.notes==3 and s.calls==calls and refreshed==3)
+end)
+
+test('returning to a city completes pending trade restore before the notice',function()
+ local s,_,fire=channelScenario()
+ s.ready['综合'],s.ready['4. 大脚世界频道']=true,true
+ s:leave()
+ assert(#s.saved==1 and s.notes[2]==s.L.ChannelsPending)
+ s.ready['交易']=true
+ fire('ZONE_CHANGED_NEW_AREA')
+ fire('CHAT_MSG_CHANNEL_NOTICE')
+ fire('ZONE_CHANGED_NEW_AREA')
+ assert(#s.saved==0 and #s.notes==3 and s.notes[3]==s.L.ChannelsRestored)
+end)
+
+test('first and second timed retries restore without channel events',function()
+ local s=channelScenario()
+ s:leave()
+ s.ready['综合']=true
+ s.jobs[1.5]()
+ assert(#s.saved==2 and #s.names==1 and #s.notes==2)
+ s.ready['交易'],s.ready['4. 大脚世界频道']=true,true
+ s.jobs[4]()
+ assert(#s.saved==0 and #s.names==3 and s.notes[3]==s.L.ChannelsRestored)
+end)
+
+test('battle re-entry invalidates previous delayed callbacks across later exits',function()
+ local s,env,fire=channelScenario()
+ s:leave()
+ local old=s.jobs
+ s.jobs={}
+ s.kind='pvp'
+ fire('PLAYER_ENTERING_WORLD')
+ local calls=s.calls
+ old[1.5](); fire('CHANNEL_UI_UPDATE')
+ assert(s.calls==calls and #s.saved==3)
+ s:leave()
+ calls=s.calls
+ old[4]()
+ assert(s.calls==calls)
+ s.ready['交易']=true
+ s.jobs[1.5]()
+ assert(#s.saved==2)
+end)
+
+test('window state takes priority over wrapper results and numbered names',function()
+ local s,env,fire=channelScenario()
+ s.names={'3. 综合','大脚世界频道','交易'}
+ s:leave()
+ assert(s.calls==0 and #s.saved==0)
+ local c,_,e,_,_,event=setup(false,{instanceHiddenChannels={{frame=1,channel='4. WORLD'}}})
+ e.GetChatWindowChannels=function() return 2,'world' end
+ event('CHANNEL_UI_UPDATE')
+ assert(#c.db.instanceHiddenChannels==0)
+end)
+
+test('frame method, utility and raw fallback follow actual state in order',function()
+ for depth=1,4 do
+  local c,_,env,_,_,fire=setup()
+  local current,calls='Trade',{}
+  env.GetInstanceInfo=function() return 'zone','party' end
+  env.GetChatWindowChannels=function() return current end
+  env.ChatFrameUtil={}
+  local function handler(level,adding)
+   return function(target,name)
+    assert(target==(level==4 and 1 or env.ChatFrame1) and name=='Trade')
+    calls[#calls+1]=level
+    if level<depth then
+     if level==1 then error('wrapper unavailable') end
+     return true
+    end
+    if adding then current='2. TRADE' else current=nil end
+    fire('CHANNEL_UI_UPDATE')
+   end
+  end
+  for _,method in ipairs({'AddChannel','RemoveChannel'}) do
+   local adding=method=='AddChannel'
+   env['ChatFrame_'..method]=handler(1,adding)
+   env.ChatFrame1[method]=handler(2,adding)
+   env.ChatFrameUtil[method]=handler(3,adding)
+   env[adding and 'AddChatWindowChannel' or 'RemoveChatWindowChannel']=handler(4,adding)
+  end
+  c:SetSetting('hidePublicInDungeon',true)
+  assert(not current and #c.db.instanceHiddenChannels==1 and #calls==depth)
+  c:SetSetting('hidePublicInDungeon',false)
+  assert(current=='2. TRADE' and #c.db.instanceHiddenChannels==0 and #calls==depth*2)
+  for i,v in ipairs(calls) do assert(v==(i-1)%depth+1) end
+ end
+end)
+
+test('without readback only explicit raw restore success clears pending entries',function()
+ local c,_,env,_,_,fire=setup(false,{instanceHiddenChannels={{frame=1,channel='Trade'}}})
+ env.ChatFrame_AddChannel=function() return true end
+ env.AddChatWindowChannel=function() end
+ fire('CHANNEL_UI_UPDATE')
+ assert(#c.db.instanceHiddenChannels==1)
+ env.AddChatWindowChannel=function() return true end
+ env.GetChatWindowChannels=function() error('not ready') end
+ fire('CHANNEL_UI_UPDATE')
+ assert(#c.db.instanceHiddenChannels==1)
+ env.GetChatWindowChannels=nil
+ fire('CHANNEL_UI_UPDATE')
+ assert(#c.db.instanceHiddenChannels==0)
 end)
 
 test('combo edits, full-width delimiter, disabled import and log actions',function()
@@ -2506,9 +2657,10 @@ end)
 test('manual block precedes allow channels and words, including hidden subscriptions',function()
  local c,_,env,_,_,fire=setup()
  env.GetInstanceInfo=function() return 'raid','raid' end
- env.GetChatWindowChannels=function() return 'World' end
- env.RemoveChatWindowChannel=function() end
- env.AddChatWindowChannel=function() end
+ local channel='World'
+ env.GetChatWindowChannels=function() return channel end
+ env.RemoveChatWindowChannel=function() channel=nil end
+ env.AddChatWindowChannel=function(_,name) channel=name end
  c:SetSetting('hidePublicInDungeon',true)
  assert(#c.db.instanceHiddenChannels==1)
  c:SetAllowChannelsFromText('4. World；Test')
