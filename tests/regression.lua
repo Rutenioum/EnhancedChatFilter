@@ -160,7 +160,7 @@ local function setup(modern, saved, noLibs, failRegistration, withUI, locale, re
  env.C_AddOns = {
   GetAddOnMetadata = function(_, field)
    if field == 'Title' then return 'EnhancedChatFilter Forever' end
-   if field == 'Version' then return '1.6.0' end
+   if field == 'Version' then return '1.6.1' end
   end,
  }
  env.C_CVar = {GetCVar = function(key)
@@ -519,8 +519,8 @@ end)
 test('display name and SemVer version formatting', function()
  local c = setup()
  assert(c:GetDisplayName() == '拯救世界频道 (ECF)')
- assert(c:GetVersion() == '1.6.0')
- assert(c:FormatVersion() == 'v1.6.0')
+ assert(c:GetVersion() == '1.6.1')
+ assert(c:FormatVersion() == 'v1.6.1')
 end)
 test('enUS acts as default fallback locale on English clients', function()
  local _,_,_,_,_,_,b=setup(false,nil,false,false,true,'enUS')
@@ -1404,14 +1404,14 @@ test('Chinese packs validate, preserve disabled words and skip duplicates',funct
   local added,skipped=c:ImportKeywordPresets({'enchant'})
   assert(added==19 and skipped==1)
   added,skipped=c:ImportKeywordPresets()
-  assert(added==36 and skipped==20)
+  assert(added==40 and skipped==20)
   assert(c.db.blackWordList['附魔'].disabled and c.db.blackWordList['附魔'].count==9 and not c.db.blackWordList['附魔'].lesser)
   assert(c.db.blackWordList[locale=='zhCN' and '代.+练' or '代.+練'].regex)
   added,skipped=c:ImportKeywordPresets()
-  assert(added==0 and skipped==56)
+  assert(added==0 and skipped==60)
   local packs=c:GetKeywordPresets()
   assert(#packs==4 and packs[4].id=='guild' and packs[4].defaultChecked==false)
-  assert(c:ImportKeywordPresets({guild=true})==8 and c:GetGeneralStats().keywordCount==64)
+  assert(c:ImportKeywordPresets({guild=true})==10 and c:GetGeneralStats().keywordCount==70)
  end
 end)
 
@@ -1436,7 +1436,7 @@ test('new tabs, menu commands and localized preset controls',function()
   else
    assert(click(locale=='zhCN' and '常用预设' or '常用預設'))
    assert(click(locale=='zhCN' and '合并导入' or '合併匯入'))
-   assert(c:GetGeneralStats().keywordCount==56)
+   assert(c:GetGeneralStats().keywordCount==60)
   end
   c:HandleSlashCommand('faq')
   assert(click('FAQ'))
@@ -2703,17 +2703,42 @@ test('localized titles, minimap feedback and footer geometry',function()
  end
 end)
 
+test('Chinese learning labels and preset types match the selected language',function()
+ for locale,labels in pairs({
+  zhCN={'最严格','较严格','适中','较宽松','最宽松'},
+  zhTW={'最嚴格','較嚴格','適中','較寬鬆','最寬鬆'},
+ }) do
+  local c,_,_,_,_,_,base=setup(false,nil,false,false,true,locale)
+  for i,label in ipairs(labels) do assert(base.locales[locale]['LearnLevel'..i]==label) end
+  local tw=locale=='zhTW'
+  local job=tw and '打工滿' or '打工满'
+  local gear=tw and '裝等提升' or '装等提升'
+  assert(c:ImportKeywordPresets()==60)
+  local words=c.db.blackWordList
+  assert(not words[job].lesser and not words[job].regex and c:TestMessage(job).blocked)
+  for _,key in ipairs({'佬哥','真人',gear}) do
+   assert(words[key].lesser and not words[key].regex and not c:TestMessage(key).blocked)
+  end
+  assert(c:TestMessage('佬哥真人'..gear).blocked)
+  assert(not words['十年老牌'] and not words['小姐姐相伴'])
+  assert(c:ImportKeywordPresets({'guild'})==10)
+  for _,key in ipairs({'十年老牌','小姐姐相伴'}) do
+   assert(not words[key].lesser and not words[key].regex and c:TestMessage(key).blocked)
+  end
+ end
+end)
+
 test('Chinese preset counts, combo badges and water price boundaries',function()
  for locale,word in pairs({zhCN='卖水',zhTW='賣水'}) do
   local c,chat=setup(false,nil,false,false,true,locale)
   assert(not c:TestMessage(word..'1G').blocked)
-  local sizes={20,10,26,8}
+  local sizes={20,10,30,10}
   local packs=c:GetKeywordPresets()
   assert(#packs==4)
   for i,pack in ipairs(packs) do
    assert(#(pack.normal or {})+#(pack.lesser or {})+#(pack.regex or {})==sizes[i])
   end
-  assert(c:ImportKeywordPresets()==56)
+  assert(c:ImportKeywordPresets()==60)
   local list=c:GetBlackWordEntries('normal','&')
   assert(#list==5)
   for _,v in ipairs(list) do assert(v.combo) end
