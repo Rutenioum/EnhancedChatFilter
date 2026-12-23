@@ -84,7 +84,7 @@ local function makeMockWidget(events, labels)
  return newObject
 end
 
-local function setup(modern, saved, noLibs, failRegistration, withUI, locale, readBubble, toc)
+local function setup(modern, saved, noLibs, failRegistration, withUI, locale, readBubble, toc, noPlayerInfo)
  local env = setmetatable({}, {__index = _G})
  env.InCombatLockdown=function() return false end
  env._G = env
@@ -160,7 +160,7 @@ local function setup(modern, saved, noLibs, failRegistration, withUI, locale, re
  env.C_AddOns = {
   GetAddOnMetadata = function(_, field)
    if field == 'Title' then return 'EnhancedChatFilter Forever' end
-   if field == 'Version' then return '1.6.1' end
+   if field == 'Version' then return '1.7.0' end
   end,
  }
  env.C_CVar = {GetCVar = function(key)
@@ -169,7 +169,16 @@ local function setup(modern, saved, noLibs, failRegistration, withUI, locale, re
  end, SetCVar = function(_, v) env.toast = v end}
  env.SetCVar = env.C_CVar.SetCVar
  env.GetAchievementLink = function(id) return '|Hachievement:'..id..'|h[Achievement]|h' end
- env.GetPlayerInfoByGUID = function() if env.missingPlayer then return end; return 'Warrior','WARRIOR',nil,nil,nil,'Other','' end
+ env.infoCalls=0
+ if not noPlayerInfo then
+  env.GetPlayerInfoByGUID=function()
+   env.infoCalls=env.infoCalls+1
+   if env.missingPlayer then return end
+   if env.level=='throws' then error('unavailable') end
+   if env.level==nil or env.level=='seven' then return 'Warrior','WARRIOR',nil,nil,nil,'Other','' end
+   return 'Warrior','WARRIOR',nil,nil,nil,'Other','',env.level
+  end
+ end
  env.RAID_CLASS_COLORS = {WARRIOR = {colorStr = 'ffffffff'}}
  env.ChatTypeInfo = {ACHIEVEMENT={r=1,g=1,b=1}, GUILD_ACHIEVEMENT={r=1,g=1,b=1}}
  env.NUM_CHAT_WINDOWS = 1
@@ -519,8 +528,8 @@ end)
 test('display name and SemVer version formatting', function()
  local c = setup()
  assert(c:GetDisplayName() == '拯救世界频道 (ECF)')
- assert(c:GetVersion() == '1.6.1')
- assert(c:FormatVersion() == 'v1.6.1')
+ assert(c:GetVersion() == '1.7.0')
+ assert(c:FormatVersion() == 'v1.7.0')
 end)
 test('enUS acts as default fallback locale on English clients', function()
  local _,_,_,_,_,_,b=setup(false,nil,false,false,true,'enUS')
@@ -1920,7 +1929,7 @@ test('city default, stale config cleanup and bubble rotation',function()
  local c=setup(false,{bubbleCityMigrated=true,bubbleMode='smart',enableCityAdFilter=true,enableRestBuffFilter=true})
  assert(c.db.bubbleMode=='city' and c.db.enableCityAdFilter==nil and c.db.enableRestBuffFilter==nil)
  c:SetSetting('bubbleMode','smart')
- assert(c.db.bubbleMode=='city' and c:GetGeneralStats().totalFilters==19)
+ assert(c.db.bubbleMode=='city' and c:GetGeneralStats().totalFilters==20)
  for _,mode in ipairs({'all','off','city'}) do
   c:HandleSlashCommand('bubble')
   assert(c.db.bubbleMode==mode)
@@ -1955,15 +1964,15 @@ test('overview stats, log shortcut and language selection',function()
  c:AddBlackWord('hello')
  assert(c:ShowUI('general'))
  local old=c:GetGeneralStats()
- assert(old.totalFilters==19)
+ assert(old.totalFilters==20)
  local function label(text)
   for _,v in ipairs(env.labels) do if v:GetText()==text then return v end end
   error('missing '..text)
  end
  label('关键词：1 条')
- local filter=label('已启用过滤：'..old.enabledFilters..' / 19')
+ local filter=label('已启用过滤：'..old.enabledFilters..' / 20')
  c:SetSetting('enableEmoteTagFilter',false)
- assert(filter:GetText()=='已启用过滤：'..(old.enabledFilters-1)..' / 19')
+ assert(filter:GetText()=='已启用过滤：'..(old.enabledFilters-1)..' / 20')
  local notice
  env.print=function(t) notice=t end
  local lang=clickWidget(env,'自动（简体中文）  ›')
@@ -2749,6 +2758,130 @@ test('Chinese preset counts, combo badges and water price boundaries',function()
    assert((not not chat('CHAT_MSG_SAY',msg,i,nil,'Seller'..i))==expected,msg)
   end
  end
+end)
+
+test('low level defaults, migration, translated rows and saved toggle',function()
+ for locale,title in pairs({zhCN='屏蔽1-10级小号发言',zhTW='封鎖1-10級分身發言',enUS='Filter levels 1–10'}) do
+  local c,chat,env,_,_,_,base=setup(false,nil,false,false,true,locale)
+  assert(c.db.enableLowLevelFilter and c:ShowUI('general'))
+  local labels=base.locales[locale]
+  local row,dnd,symbol
+  for _,v in ipairs(env.labels) do
+   if v:GetText()==title then row=v.parent end
+   if v:GetText()==labels.DND then dnd=v.parent end
+   if v:GetText()==labels.Symbols then symbol=v.parent end
+  end
+  assert(row and row.subFS:GetText()==labels.LowLevelHint and labels.LowLevelTooltip~='')
+  assert(dnd._point[3]>row._point[3] and row._point[3]>symbol._point[3])
+  local stats=c:GetGeneralStats()
+  assert(stats.totalFilters==20)
+  local top=symbol._point[3]
+  row.subFS.measuredHeight=26
+  c:OnConfigChanged()
+  assert(row:GetHeight()==56 and symbol._point[3]==top-16)
+  env.level=10
+  assert(chat('CHAT_MSG_SAY','hello',1) and c.blockedHistory[1].reason==labels.ReasonLowLevel)
+  row:GetScript('OnClick')(row)
+  assert(not c.db.enableLowLevelFilter and c:GetGeneralStats().enabledFilters==stats.enabledFilters-1)
+  assert(not chat('CHAT_MSG_SAY','hello',2) and env.infoCalls==1)
+  local copy=setup(false,c.db)
+  assert(copy.db.enableLowLevelFilter==false and copy.db.bubbleMode=='city')
+ end
+ for _,value in ipairs({1,'false',{},true}) do
+  local c=setup(false,{enableLowLevelFilter=value,bubbleCityMigrated=true,bubbleMode='all'})
+  assert(c.db.enableLowLevelFilter==true and c.db.bubbleMode=='all')
+ end
+ assert(setup(false,{enableRepeat=false}).db.enableLowLevelFilter==true)
+end)
+
+test('low level exact boundaries, one lookup per line and no cache across levels',function()
+ for _,event in ipairs({'CHAT_MSG_CHANNEL','CHAT_MSG_SAY','CHAT_MSG_YELL'}) do
+  local c,chat,env,_,_,fire,base=setup()
+  local observed=0
+  base.Learner.Observe=function() observed=observed+1 end
+  c.db.enableAggressive=true
+  for i,level in ipairs({1,9,10}) do
+   env.level=level
+   for window=1,2 do assert(chat(event,'same text',i)) end
+   local e=c.blockedHistory[1]
+   assert(e.reasonType=='lowLevel' and e.msg=='same text' and e.event==event and e.class=='WARRIOR')
+   assert(e.reason=='发言者等级为 1–10 级' and c:InferReasonCategory(e)=='other')
+   assert(env.infoCalls==i and c.sessionBlockedCount==i and #c.blockedHistory==i and observed==0)
+  end
+  env.level=11
+  assert(not chat(event,'same text',4) and env.infoCalls==4 and observed==1)
+  fire('PLAYER_LOGOUT')
+  assert(not next(c.db.blockedPlayers.Realm) and not next(c.db.blockedMsgs.Realm))
+ end
+ local c,chat,env=setup()
+ c.db.enableCrossRepeat=true
+ env.level=10
+ assert(chat('CHAT_MSG_CHANNEL','cross player duplicate',1))
+ env.level=11
+ assert(not chat('CHAT_MSG_CHANNEL','cross player duplicate',2,'Player-next','Next'))
+end)
+
+test('low level missing, malformed and restricted data fall through to content rules',function()
+ for _,v in ipairs({'absent','throws','seven',{secret=true},'10',0,-1,2.5,11,0/0,math.huge,false}) do
+  local c,chat,env=setup(false,nil,false,false,false,nil,nil,nil,v=='absent')
+  env.level=v
+  c:AddBlackWord('spam')
+  assert(not chat('CHAT_MSG_SAY','ordinary',1))
+  assert(chat('CHAT_MSG_SAY','spam',2) and c.blockedHistory[1].reasonType=='keyword')
+  assert(env.infoCalls==(v=='absent' and 0 or 2) and c.filterErrorCount==0)
+ end
+ local c,_,env=setup()
+ env.level=1
+ c.db.enableBurstFilter=false -- Three GUID cases share a sender and timestamp.
+ local function send(id,guid)
+  return env.filters.CHAT_MSG_SAY({},'CHAT_MSG_SAY','test '..id,'Other','Common','','','',0,0,'',0,id,guid)
+ end
+ assert(not send(1,nil) and not send(2,'Creature-1') and not send(3,{secret=true}))
+ assert(env.infoCalls==0 and c.filterErrorCount==0)
+end)
+
+test('low level exclusions avoid querying player info',function()
+ local c,chat,env=setup()
+ env.level=1
+ env.UnitGUID=function() return 'Player-self' end
+ c.db.exemptions={friends=false,guild=false,group=false}
+ c.db.enableBurstFilter=false
+ c.db.enableRepeat=false
+ c.db.enableCrossRepeat=false
+ for i,event in ipairs({'WHISPER','EMOTE','TEXT_EMOTE','PARTY','PARTY_LEADER','RAID','RAID_LEADER','RAID_WARNING','INSTANCE_CHAT','INSTANCE_CHAT_LEADER'}) do
+  assert(not chat('CHAT_MSG_'..event,'other '..i,i),event)
+ end
+ for i,guid in ipairs({'Player-friend','Player-group','Player-guild','Player-self'}) do
+  assert(not chat('CHAT_MSG_SAY','trusted '..i,20+i,guid))
+ end
+ assert(not chat('CHAT_MSG_SAY','mine',31,nil,'Self'))
+ assert(not chat('CHAT_MSG_SAY','empty',32,nil,''))
+ assert(not chat('CHAT_MSG_SAY','unknown',33,nil,{secret=true}))
+ assert(not chat('CHAT_MSG_SAY',{secret=true},34))
+ for i,flag in ipairs({'GM','DEV'}) do
+  assert(not env.filters.CHAT_MSG_YELL({},'CHAT_MSG_YELL','hello','Other','Common','','',flag,0,0,'',0,40+i,'Player-x'))
+ end
+ c:SetAllowChannelsFromText('World')
+ assert(not env.filters.CHAT_MSG_CHANNEL({},'CHAT_MSG_CHANNEL','ok','Other','Common','','','',0,0,'World',0,51,'Player-x'))
+ c:SetAllowWordsFromText('allowed')
+ assert(not chat('CHAT_MSG_SAY','allowed',52))
+ c:SetSetting('enableLowLevelFilter',false)
+ assert(not chat('CHAT_MSG_SAY','ordinary',53))
+ assert(env.infoCalls==0 and c.filterErrorCount==0)
+end)
+
+test('manual and language reasons precede level while level precedes content',function()
+ local c,chat,env=setup()
+ env.level=1
+ c:AddBlackWord('spam')
+ c:AddManualBlockedPlayer('Other')
+ assert(chat('CHAT_MSG_CHANNEL','spam',1) and c.blockedHistory[1].reasonType=='manualPlayer')
+ c.db.enableLanguage=true
+ assert(env.filters.CHAT_MSG_SAY({},'CHAT_MSG_SAY','spam','Next','Unknown','','','',0,0,'',0,2,'Player-next'))
+ assert(c.blockedHistory[1].reasonType=='language')
+ c.db.enableLanguage=false
+ assert(chat('CHAT_MSG_SAY','spam',3,'Player-next','Next') and c.blockedHistory[1].reasonType=='lowLevel')
+ assert(env.infoCalls==3)
 end)
 
 print(string.format('%d/%d passed',total-failures,total))

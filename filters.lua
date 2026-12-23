@@ -692,12 +692,17 @@ function B:EvaluateMessagePreview(msg)
 	return false, nil, nil, count > 0 and lesserKeywords or nil, rewritten
 end
 
-local function RecordBlockedHistory(player, guid, msg, event, reason, reasonType, matchedKeywords)
-	local class
-	if guid and guid ~= "" and GetPlayerInfoByGUID then
-		local ok, _, classToken = pcall(GetPlayerInfoByGUID, guid)
-		if ok and B:IsReadable(classToken) then class = classToken end
-	end
+-- Read class and level together so logging a filtered line needs no second lookup.
+local function ReadPlayerInfo(guid)
+	if not B:IsReadable(guid) or type(guid) ~= "string" or guid == "" or type(GetPlayerInfoByGUID) ~= "function" then return end
+	local ok, _, class, _, _, _, _, _, level = pcall(GetPlayerInfoByGUID, guid)
+	if not ok then return end
+	if not B:IsReadable(class) then class = nil end
+	if not B:IsReadable(level) then level = nil end
+	return class, level
+end
+
+local function RecordBlockedHistory(player, class, msg, event, reason, reasonType, matchedKeywords)
 	table.insert(blockedHistory, 1, {
 		time = GetTime(),
 		player = player,
@@ -925,6 +930,13 @@ local function Relationships(guid)
 	return friend or guild or group,(ex.friends and friend) or (ex.guild and guild) or (ex.group and group)
 end
 
+local function ShouldCheckLevel(event, player, guid, flags, trusted)
+	if not C.db.enableLowLevelFilter or trusted then return false end
+	if event ~= "CHAT_MSG_CHANNEL" and event ~= "CHAT_MSG_SAY" and event ~= "CHAT_MSG_YELL" then return false end
+	if type(player) ~= "string" or player == "" or flags == "GM" or flags == "DEV" then return false end
+	return B:IsReadable(guid) and type(guid) == "string" and guid:match("^Player%-.") and not IsMine(player, guid)
+end
+
 local function EvaluateChat(event, msg, lineReadable, player, language, display, channel, flags, _, channelIndex, base, _, _, guid)
 	if not B:IsReadable(flags) then flags = nil end
 	if not B:IsReadable(guid) then guid = nil end
@@ -945,7 +957,7 @@ local function EvaluateChat(event, msg, lineReadable, player, language, display,
 			if event == "CHAT_MSG_WHISPER" and C.db.enableBlockAutoReply == true then
 				pcall(ReplyToBlockedWhisper, player)
 			end
-			RecordBlockedHistory(player, guid, readable and original or L["SecretMsgPlaceholder"], event,
+			RecordBlockedHistory(player, ReadPlayerInfo(guid), readable and original or L["SecretMsgPlaceholder"], event,
 				L["ReasonManualBlockedPlayer"], "manualPlayer")
 			return true
 		end
@@ -966,18 +978,29 @@ local function EvaluateChat(event, msg, lineReadable, player, language, display,
 	end
 	if next(C.db.allowWordList) and C:MatchesAllowWord(select(2,NormalizeMessage(msg))) then return end
 	if player and C.db.enableLanguage and B:IsReadable(language) and not availableLanguages[language] then
-		RecordBlockedHistory(player, guid, original, event, L["ReasonLanguage"], "language")
+		RecordBlockedHistory(player, ReadPlayerInfo(guid), original, event, L["ReasonLanguage"], "language")
 		return true
 	end
 
 	local isTrusted, exempt = Relationships(guid)
+	local checkLevel = ShouldCheckLevel(event, player, guid, flags, isTrusted)
+	local class
+	if checkLevel then
+		local level
+		class, level = ReadPlayerInfo(guid)
+		if type(level) == "number" and level >= 1 and level <= 10 and level % 1 == 0 then
+			RecordBlockedHistory(player, class, original, event, L["ReasonLowLevel"], "lowLevel")
+			return true
+		end
+	end
 	local result, reason, reasonType, keys, collapsed = ECFfilter(event,msg,player,flags,exempt,isTrusted,guid,channelIndex)
 	if result then
 		if player and not isTrusted and reasonType ~= "autoLearn" then
 			blockedPlayers[player] = blockedPlayers[player] + 1
 			blockedMsgs[result] = blockedMsgs[result] + 1
 		end
-		RecordBlockedHistory(player or L["SecretPlayerPlaceholder"], guid, original, event, reason, reasonType, keys)
+		if not checkLevel then class = ReadPlayerInfo(guid) end
+		RecordBlockedHistory(player or L["SecretPlayerPlaceholder"], class, original, event, reason, reasonType, keys)
 		return true
 	elseif collapsed then
 		return false, L["MergeRepeatPrefix"] .. collapsed

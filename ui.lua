@@ -898,6 +898,7 @@ local function BuildGeneralPage(parent)
 
 	AddSectionCard(L["SectionChatClean"], {
 		{key = "enableDND", title = L["DND"], subtitle = L["SubDND"], tooltip = L["DNDfilterTooltip"]},
+		{key = "enableLowLevelFilter", title = L["LowLevelFilter"], subtitle = L["LowLevelHint"], tooltip = L["LowLevelTooltip"]},
 		{key = "enableSymbolFilter", title = L["Symbols"], subtitle = L["SymbolHint"], tooltip = L["SymbolHint"]},
 		{key = "enableEmoteTagFilter", title = L["EmoteTags"], subtitle = L["EmoteTagsHint"], tooltip = L["EmoteTagsTooltip"]},
 		{key = "emoteTagThreshold", depends = "enableEmoteTagFilter", title = L["LinkThreshold"], height = 30, step = 1, low = 2, high = 6, fmt = L["EmoteCountFmt"], factor = 1},

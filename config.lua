@@ -42,6 +42,7 @@ local defaults = {
 		instance = {keyword = false, ["repeat"] = true},
 	},
 	enableDND = true, -- DND
+	enableLowLevelFilter = true,
 	enableCFA = true, -- Achievement Filter
 	enableMSF = false, -- Monster Say Filter
 	enableAggressive = false, -- Aggressive Filter
@@ -475,7 +476,7 @@ B:AddInitScript(function()
 		if C.db[k] == nil then C.db[k] = CopyDefaults(v) end
 	end
 	local db = C.db
-	for _, key in ipairs({"hidePublicInDungeon", "hidePublicInBattleground", "enableBlockAutoReply", "enableEmoteTagFilter", "enableAutoLearn", "enableItemLinkFilter", "enableTradeLinkFilter", "enableSymbolFilter", "enableSystemFilter", "enableUIErrorsFilter", "enableCrossRepeat", "enableMergeRepeat", "enableBurstFilter", "blackWordFilterGroup", "repeatFilterGroup"}) do
+	for _, key in ipairs({"hidePublicInDungeon", "hidePublicInBattleground", "enableBlockAutoReply", "enableLowLevelFilter", "enableEmoteTagFilter", "enableAutoLearn", "enableItemLinkFilter", "enableTradeLinkFilter", "enableSymbolFilter", "enableSystemFilter", "enableUIErrorsFilter", "enableCrossRepeat", "enableMergeRepeat", "enableBurstFilter", "blackWordFilterGroup", "repeatFilterGroup"}) do
 		if type(db[key]) ~= "boolean" then db[key] = defaults[key] end
 	end
 	local saved, seen = {}, {}
@@ -661,7 +662,7 @@ end
 
 local GENERAL_FILTER_KEYS = {
 	"hidePublicInDungeon", "hidePublicInBattleground",
-	"enableDND", "enableSymbolFilter", "enableEmoteTagFilter",
+	"enableDND", "enableLowLevelFilter", "enableSymbolFilter", "enableEmoteTagFilter",
 	"enableItemLinkFilter", "enableTradeLinkFilter",
 	"enableCFA", "enableAggressive", "enableMSF", "enableLanguage",
 	"enableRepeat", "enableCrossRepeat", "enableMergeRepeat", "enableBurstFilter",
