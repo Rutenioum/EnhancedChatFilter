@@ -1925,6 +1925,30 @@ local function clickWidget(env,text,width)
  return w
 end
 
+test('enUS learning strictness labels, selection and reload',function()
+ local c,_,env,_,_,_,base=setup(false,nil,false,false,true,'enUS')
+ local labels={'Strictest','Strict','Moderate','Lenient','Most Lenient'}
+ local thresholds={0.02,0.30,1,2,3.30}
+ local pills={}
+ assert(c:ShowUI('learn') and c.db.autoLearnLevel==4)
+ for i,label in ipairs(labels) do
+  assert(base.locales.enUS['LearnLevel'..i]==label)
+  local pill=widget(env,i..' '..label,102)
+  assert(pill:GetHeight()==26 and pill.label.wrap==false)
+  assert(pill._point[2]==14+(i-1)*108 and pill._point[3]==-50)
+  assert(pill._active==(i==4))
+  pills[i]=pill
+ end
+ for i,pill in ipairs(pills) do
+  pill:GetScript('OnClick')(pill)
+  assert(c.db.autoLearnLevel==i and c:GetAutoLearnThreshold()==thresholds[i])
+  for j,other in ipairs(pills) do assert(other._active==(i==j)) end
+  local copy,_,reloaded=setup(false,c.db,false,false,true,'enUS')
+  assert(copy:ShowUI('learn') and copy.db.autoLearnLevel==i)
+  assert(widget(reloaded,i..' '..labels[i],102)._active)
+ end
+end)
+
 test('city default, stale config cleanup and bubble rotation',function()
  local c=setup(false,{bubbleCityMigrated=true,bubbleMode='smart',enableCityAdFilter=true,enableRestBuffFilter=true})
  assert(c.db.bubbleMode=='city' and c.db.enableCityAdFilter==nil and c.db.enableRestBuffFilter==nil)
