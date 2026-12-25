@@ -1290,12 +1290,37 @@ local function BuildKeywordsPage(parent)
 	statusLabel:SetPoint("BOTTOMLEFT", 12, 8)
 	statusLabel:SetPoint("BOTTOMRIGHT", -12, 8)
 
-	local function SetFeedback(text, color)
+	local editingKey, addBtn, cancelBtn
+	local feedbackSerial = 0
+
+	local function RenderFeedback(text, color)
 		statusLabel:SetTextColor(color[1], color[2], color[3], 1)
 		statusLabel:SetText(text)
 	end
 
-	local editingKey, addBtn, cancelBtn
+	local function RestoreFeedback()
+		feedbackSerial = feedbackSerial + 1
+		if editingKey then
+			RenderFeedback(format(L["KeywordEditing"], editingKey), COLORS.accent)
+		else
+			RenderFeedback(L["KeywordAddDefaultHint"], COLORS.muted)
+		end
+	end
+
+	local function ShowFeedback(text, color, seconds)
+		feedbackSerial = feedbackSerial + 1
+		local serial = feedbackSerial
+		RenderFeedback(text, color)
+		local after = _G.C_Timer and _G.C_Timer.After
+		if type(after) ~= "function" then
+			RestoreFeedback()
+			return
+		end
+		after(seconds, function()
+			if serial == feedbackSerial then RestoreFeedback() end
+		end)
+	end
+
 	local function SetEditing(item)
 		editingKey = item and item.key
 		kwInput:SetWidth(item and 258 or 314)
@@ -1306,13 +1331,12 @@ local function BuildKeywordsPage(parent)
 		addBtn:SetLabel(item and L["Save"] or L["Add"])
 		if item then
 			cancelBtn:Show()
-			SetFeedback(format(L["KeywordEditing"], editingKey), COLORS.accent)
 			kwInput:SetFocus()
 		else
 			cancelBtn:Hide()
 			kwInput:ClearFocus()
-			SetFeedback(L["KeywordAddDefaultHint"], COLORS.muted)
 		end
+		RestoreFeedback()
 		kwInput:UpdatePlaceholder()
 	end
 	function page:CancelEdit()
@@ -1329,11 +1353,11 @@ local function BuildKeywordsPage(parent)
 		if editingKey then
 			local ok, result = C:UpdateBlackWord(editingKey, raw, isRegex, isLesser)
 			if not ok then
-				SetFeedback(result, COLORS.danger)
+				ShowFeedback(result, COLORS.danger, 5)
 				return
 			end
 			SetEditing(nil)
-			SetFeedback(format(L["KeywordUpdated"], result), COLORS.success)
+			ShowFeedback(format(L["KeywordUpdated"], result), COLORS.success, 3)
 			page:Refresh()
 			return
 		end
@@ -1344,17 +1368,17 @@ local function BuildKeywordsPage(parent)
 			regexCheck:SetChecked(false)
 			lesserCheck:SetChecked(false)
 			if restored > 0 then
-				SetFeedback(format(L["KeywordRestored"], added, restored, #failed), #failed > 0 and COLORS.accent or COLORS.success)
+				ShowFeedback(format(L["KeywordRestored"], added, restored, #failed), #failed > 0 and COLORS.accent or COLORS.success, #failed > 0 and 5 or 3)
 			elseif #failed > 0 then
-				SetFeedback(format(L["KeywordAddPartial"], added, #failed, tconcat(failed, ", ")), COLORS.accent)
+				ShowFeedback(format(L["KeywordAddPartial"], added, #failed, tconcat(failed, ", ")), COLORS.accent, 5)
 			else
-				SetFeedback(format(L["BatchAddSuccess"], added), COLORS.success)
+				ShowFeedback(format(L["BatchAddSuccess"], added), COLORS.success, 3)
 			end
 			page:Refresh()
 		elseif #failed > 0 then
-			SetFeedback(format(L["KeywordAddRejected"], tconcat(failed, ", ")), COLORS.danger)
+			ShowFeedback(format(L["KeywordAddRejected"], tconcat(failed, ", ")), COLORS.danger, 5)
 		else
-			SetFeedback(L["KeywordEmptyHint"], COLORS.muted)
+			ShowFeedback(L["KeywordEmptyHint"], COLORS.muted, 3)
 		end
 	end
 
@@ -1400,7 +1424,7 @@ local function BuildKeywordsPage(parent)
 			function()
 				C:ClearBlackWords()
 				if editingKey then SetEditing(nil) end
-				SetFeedback(L["KeywordsCleared"], COLORS.muted)
+				ShowFeedback(L["KeywordsCleared"], COLORS.muted, 3)
 				page:Refresh()
 			end
 		)
@@ -1454,7 +1478,7 @@ local function BuildKeywordsPage(parent)
 				local item = row._item
 				if item and C:RemoveBlackWord(item.key) then
 					if editingKey == item.key then SetEditing(nil) end
-					SetFeedback(format(L["KeywordRemoved"], item.key), COLORS.muted)
+					ShowFeedback(format(L["KeywordRemoved"], item.key), COLORS.muted, 3)
 					page:Refresh()
 				end
 			end)
@@ -1497,7 +1521,7 @@ local function BuildKeywordsPage(parent)
 			if not modal then
 				modal = CreatePresetKeywordsModal(page, function(added, skipped)
 					if editingKey then SetEditing(nil) end
-					SetFeedback(format(L["PresetResult"], added, skipped), COLORS.success)
+					ShowFeedback(format(L["PresetResult"], added, skipped), COLORS.success, 3)
 					page:Refresh()
 				end)
 			end
@@ -1625,6 +1649,12 @@ local function BuildKeywordsPage(parent)
 		searchBox:UpdatePlaceholder()
 		self:Refresh()
 	end
+
+	local previousHide = page:GetScript("OnHide")
+	page:SetScript("OnHide", function(self)
+		if previousHide then previousHide(self) end
+		RestoreFeedback()
+	end)
 
 	return page
 end

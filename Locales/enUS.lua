@@ -41,7 +41,7 @@ L["DNDfilterTooltip"] = "Filter players flagged as DND and their auto-reply mess
 L["LowLevelFilter"] = "Filter levels 1–10"
 L["LowLevelHint"] = "Hide level 1–10 messages in channels, Say and Yell."
 L["LowLevelTooltip"] = "Excludes you, friends, guildmates and group members. Other filters still apply when the level is unknown."
-L["ReasonLowLevel"] = "Sender is level 1–10"
+L["ReasonLowLevel"] = "[Sender is level 1–10]"
 
 L["Achievement"] = "Merge Achievements"
 L["SubAchievement"] = "Combine simultaneous broadcasts of the same achievement."

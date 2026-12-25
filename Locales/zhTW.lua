@@ -41,7 +41,7 @@ L["DNDfilterTooltip"] = "過濾「忙碌」玩家及其自動回覆。"
 L["LowLevelFilter"] = "封鎖1-10級分身發言"
 L["LowLevelHint"] = "隱藏頻道、說話和大喊中等級為 1–10 的玩家發言"
 L["LowLevelTooltip"] = "自己、好友、公會成員及隊友豁免。無法確認等級時，繼續套用其他過濾規則。"
-L["ReasonLowLevel"] = "發言者等級為 1–10 級"
+L["ReasonLowLevel"] = "[發言者等級為 1–10 級]"
 
 L["Achievement"] = "成就洗頻合併"
 L["SubAchievement"] = "將多人同時獲得的同一成就合併為一條訊息顯示"

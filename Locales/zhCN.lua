@@ -41,7 +41,7 @@ L["DNDfilterTooltip"] = "过滤「忙碌」玩家及其自动回复"
 L["LowLevelFilter"] = "屏蔽1-10级小号发言"
 L["LowLevelHint"] = "隐藏频道、说话和喊话中等级为 1–10 的玩家发言"
 L["LowLevelTooltip"] = "本人、好友、公会成员和队友豁免。无法确认等级时，继续按其他规则过滤。"
-L["ReasonLowLevel"] = "发言者等级为 1–10 级"
+L["ReasonLowLevel"] = "[发言者等级为 1–10 级]"
 
 L["Achievement"] = "成就刷屏合并"
 L["SubAchievement"] = "将多人同时获得的同一成就合并为一条消息显示"

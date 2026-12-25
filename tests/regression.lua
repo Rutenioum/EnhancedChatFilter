@@ -44,7 +44,7 @@ local function makeMockWidget(events, labels)
   function o:SetAutoFocus() end
   function o:SetFontObject() end
   function o:SetTextInsets() end
-  function o:SetTextColor() end
+  function o:SetTextColor(...) self.rgba={...} end
   function o:SetJustifyH() end
   function o:SetWordWrap(value) self.wrap=value end
   function o:SetMaxLines(n) self.maxLines=n end
@@ -160,7 +160,7 @@ local function setup(modern, saved, noLibs, failRegistration, withUI, locale, re
  env.C_AddOns = {
   GetAddOnMetadata = function(_, field)
    if field == 'Title' then return 'EnhancedChatFilter Forever' end
-   if field == 'Version' then return '1.7.0' end
+   if field == 'Version' then return '1.7.1' end
   end,
  }
  env.C_CVar = {GetCVar = function(key)
@@ -528,8 +528,8 @@ end)
 test('display name and SemVer version formatting', function()
  local c = setup()
  assert(c:GetDisplayName() == '拯救世界频道 (ECF)')
- assert(c:GetVersion() == '1.7.0')
- assert(c:FormatVersion() == 'v1.7.0')
+ assert(c:GetVersion() == '1.7.1')
+ assert(c:FormatVersion() == 'v1.7.1')
 end)
 test('enUS acts as default fallback locale on English clients', function()
  local _,_,_,_,_,_,b=setup(false,nil,false,false,true,'enUS')
@@ -2829,7 +2829,7 @@ test('low level exact boundaries, one lookup per line and no cache across levels
    for window=1,2 do assert(chat(event,'same text',i)) end
    local e=c.blockedHistory[1]
    assert(e.reasonType=='lowLevel' and e.msg=='same text' and e.event==event and e.class=='WARRIOR')
-   assert(e.reason=='发言者等级为 1–10 级' and c:InferReasonCategory(e)=='other')
+   assert(e.reason=='[发言者等级为 1–10 级]' and c:InferReasonCategory(e)=='other')
    assert(env.infoCalls==i and c.sessionBlockedCount==i and #c.blockedHistory==i and observed==0)
   end
   env.level=11
@@ -2906,6 +2906,218 @@ test('manual and language reasons precede level while level precedes content',fu
  c.db.enableLanguage=false
  assert(chat('CHAT_MSG_SAY','spam',3,'Player-next','Next') and c.blockedHistory[1].reasonType=='lowLevel')
  assert(env.infoCalls==3)
+end)
+
+test('L01 L02 low level history, search and single bracket pair in all locales',function()
+ local reasons={zhCN='[发言者等级为 1–10 级]',zhTW='[發言者等級為 1–10 級]',enUS='[Sender is level 1–10]'}
+ for locale,expected in pairs(reasons) do
+  local c,chat,env,_,_,_,base=setup(false,nil,false,false,true,locale)
+  env.level=10
+  assert(chat('CHAT_MSG_SAY','hello',1))
+  local entry=c.blockedHistory[1]
+  assert(entry.reason==expected,locale..' '..entry.reason)
+  assert(entry.reasonType=='lowLevel' and c:InferReasonCategory(entry)=='other')
+  local text=c:FormatBlockedEntry(entry,env.now)
+  assert(text:find(expected,1,true) and not text:find('['..expected..']',1,true))
+  local found=c:GetFilteredHistory('other',expected:sub(2,-2))
+  assert(#found==1 and found[1]==entry)
+  env.level=11
+  c:AddBlackWord('alpha')
+  assert(chat('CHAT_MSG_SAY','alpha',2))
+  local hit=c.blockedHistory[1]
+  assert(hit.reason==string.format(base.locales[locale].ReasonKeywordFmt,'ALPHA'))
+  assert(c:GetEntryActionableKeywords(hit)[1]=='ALPHA')
+  c:SetBlackWordEnabled('ALPHA',false)
+  assert(#c:GetEntryActionableKeywords(hit)==0)
+ end
+end)
+
+local function keywordFeedback(locale)
+ local c,_,env,_,_,_,base=setup(false,nil,false,false,true,locale or 'zhCN')
+ local labels=base.locales[base.locale]
+ local jobs,after={},env.C_Timer.After
+ env.C_Timer.After=function(delay,callback)
+  if delay==3 or delay==5 then jobs[#jobs+1]={seconds=delay,run=callback}
+  else after(delay,callback) end
+ end
+ assert(c:ShowUI('keywords'))
+ local status
+ for _,label in ipairs(env.labels) do
+  if label:GetText()==labels.KeywordAddDefaultHint then status=label; break end
+ end
+ assert(status and status.rgba)
+ local page=status.parent.parent
+ local input=widget(env,nil,314)
+ local colors={muted=status.rgba,success={0.32,0.82,0.48,1},danger={0.88,0.30,0.30,1},accent={0.88,0.72,0.32,1}}
+ local function check(text,color)
+  assert(status:GetText()==text,tostring(status:GetText())..' expected '..text)
+  for i=1,4 do assert(status.rgba[i]==colors[color][i],color) end
+ end
+ local function submit(text,click)
+  input:SetText(text)
+  if click then clickWidget(env,labels.Add,70) else input:GetScript('OnEnterPressed')(input) end
+ end
+ local function row(key)
+  for _,w in ipairs(env.widgets) do
+   if w.editBtn and w._item and w._item.key==key then return w end
+  end
+  error('missing keyword '..key)
+ end
+ local function action(key,button)
+  local btn=row(key)[button]
+  btn:GetScript('OnClick')(btn)
+ end
+ local function expire(seconds,key)
+  local job=jobs[#jobs]
+  assert(job and job.seconds==seconds,'expected '..seconds..' second feedback timer')
+  job.run()
+  if key then check(string.format(labels.KeywordEditing,key),'accent')
+  else check(labels.KeywordAddDefaultHint,'muted') end
+ end
+ return {c=c,env=env,L=labels,page=page,input=input,jobs=jobs,check=check,submit=submit,action=action,expire=expire}
+end
+
+test('K01 add button, Enter and batch restore help and color after three seconds',function()
+ local t=keywordFeedback()
+ for i,text in ipairs({'alpha','beta','gamma,delta'}) do
+  t.submit(text,i==1)
+  t.check(string.format(t.L.BatchAddSuccess,i==3 and 2 or 1),'success')
+  t.expire(3)
+ end
+ assert(t.c:TestMessage('alpha').blocked and t.c:GetGeneralStats().keywordCount==4)
+end)
+
+test('K02 K03 identical results do not share timers or change input state',function()
+ local t=keywordFeedback()
+ t.submit('alpha')
+ t.submit('beta')
+ assert(#t.jobs==2)
+ t.input:SetText('next')
+ t.input:SetFocus()
+ local regex=clickWidget(t.env,t.L.Regex,64)
+ t.jobs[1].run()
+ t.check(string.format(t.L.BatchAddSuccess,1),'success')
+ t.expire(3)
+ assert(t.input:HasFocus() and t.input:GetText()=='next' and regex:GetChecked())
+ assert(t.c:GetGeneralStats().keywordCount==2)
+end)
+
+test('K04 K05 editing persists through conflicts, cancel, Escape and corrected save',function()
+ local t=keywordFeedback()
+ t.submit('alpha,beta')
+ t.action('ALPHA','editBtn')
+ t.jobs[1].run()
+ t.check(string.format(t.L.KeywordEditing,'ALPHA'),'accent')
+ t.submit('beta')
+ t.check(string.format(t.L.KeywordDuplicate,'BETA'),'danger')
+ t.expire(5,'ALPHA')
+ assert(t.input:GetText()=='beta' and t.input:GetWidth()==258)
+ for _,mode in ipairs({'cancel','escape','save'}) do
+  if mode~='cancel' then t.action('ALPHA','editBtn') end
+  t.submit('beta')
+  local stale=t.jobs[#t.jobs]
+  assert(stale.seconds==5)
+  if mode=='cancel' then clickWidget(t.env,t.L.Cancel,52)
+  elseif mode=='escape' then t.input:GetScript('OnEscapePressed')(t.input)
+  else t.submit('gamma') end
+  stale.run()
+  if mode=='save' then
+   t.check(string.format(t.L.KeywordUpdated,'GAMMA'),'success')
+   t.expire(3)
+  else t.check(t.L.KeywordAddDefaultHint,'muted') end
+ end
+ assert(t.c.db.blackWordList.GAMMA and not t.c.db.blackWordList.ALPHA)
+end)
+
+test('K06 rejected, partial and empty input feedback',function()
+ local t=keywordFeedback()
+ t.submit('bad!')
+ t.check(string.format(t.L.KeywordAddRejected,'bad!'),'danger')
+ t.expire(5)
+ assert(t.input:GetText()=='bad!')
+ t.submit('alpha,bad!')
+ t.check(string.format(t.L.KeywordAddPartial,1,1,'bad!'),'accent')
+ t.expire(5)
+ t.submit('')
+ t.check(t.L.KeywordEmptyHint,'muted')
+ t.expire(3)
+ assert(t.c:GetGeneralStats().keywordCount==1)
+end)
+
+test('K07 reactivation and merging presets restore the same help label',function()
+ local t=keywordFeedback()
+ t.c:AddBlackWord('alpha')
+ for i,text in ipairs({'alpha','alpha,bad!'}) do
+  t.c:SetBlackWordEnabled('ALPHA',false)
+  t.submit(text)
+  t.check(string.format(t.L.KeywordRestored,1,1,i-1),i==1 and 'success' or 'accent')
+  t.expire(i==1 and 3 or 5)
+  assert(not t.c.db.blackWordList.ALPHA.disabled)
+ end
+ clickWidget(t.env,t.L.KeywordPresets,86)
+ clickWidget(t.env,t.L.MergePresets,108)
+ t.check(string.format(t.L.PresetResult,60,0),'success')
+ t.expire(3)
+ assert(t.c:GetGeneralStats().keywordCount==61)
+end)
+
+test('K08 delete another word, edit target, external removal and clear',function()
+ local t=keywordFeedback()
+ t.submit('alpha,beta,gamma,delta')
+ t.action('ALPHA','editBtn')
+ t.input:SetText('draft')
+ t.action('BETA','delBtn')
+ t.check(string.format(t.L.KeywordRemoved,'BETA'),'muted')
+ t.expire(3,'ALPHA')
+ assert(t.input:GetText()=='draft')
+ t.action('ALPHA','delBtn')
+ t.expire(3)
+ t.action('GAMMA','editBtn')
+ t.c:RemoveBlackWord('GAMMA')
+ t.page:Refresh()
+ t.check(t.L.KeywordAddDefaultHint,'muted')
+ t.action('DELTA','editBtn')
+ clickWidget(t.env,t.L.ClearUp,48)
+ clickWidget(t.env,t.L.Confirm,92)
+ t.check(t.L.KeywordsCleared,'muted')
+ t.expire(3)
+ assert(not next(t.c.db.blackWordList))
+end)
+
+test('K09 refresh preserves feedback, hide invalidates it and closes lazy modals',function()
+ for _,locale in ipairs({'zhCN','zhTW'}) do
+  local t=keywordFeedback(locale)
+  t.submit('alpha')
+  local old=t.jobs[1]
+  t.page:Refresh()
+  t.check(string.format(t.L.BatchAddSuccess,1),'success')
+  clickWidget(t.env,t.L.KeywordPresets,86)
+  local presets=widget(t.env,t.L.MergePresets,108).parent.parent
+  assert(presets:IsShown())
+  t.page:GetScript('OnHide')(t.page)
+  assert(not presets:IsShown())
+  t.check(t.L.KeywordAddDefaultHint,'muted')
+  t.page:Refresh()
+  t.submit('beta')
+  old.run()
+  t.check(string.format(t.L.BatchAddSuccess,1),'success')
+  t.action('ALPHA','editBtn')
+  t.submit('beta')
+  clickWidget(t.env,string.format(t.L.AllowCount,0),92)
+  local allow=widget(t.env,t.L.ClearUp,90).parent.parent
+  assert(allow:IsShown())
+  t.page:GetScript('OnHide')(t.page)
+  assert(not allow:IsShown() and t.input:GetText()=='beta')
+  t.check(string.format(t.L.KeywordEditing,'ALPHA'),'accent')
+ end
+end)
+
+test('K10 no timer restores help immediately without losing the word',function()
+ local t=keywordFeedback()
+ t.env.C_Timer=nil
+ t.submit('alpha')
+ t.check(t.L.KeywordAddDefaultHint,'muted')
+ assert(t.c:TestMessage('alpha').blocked)
 end)
 
 print(string.format('%d/%d passed',total-failures,total))
