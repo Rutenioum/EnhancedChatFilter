@@ -2527,7 +2527,9 @@ local function BuildLogPage(parent)
 			customNotice = nil
 		else
 			statusFS:SetTextColor(COLORS.muted[1], COLORS.muted[2], COLORS.muted[3], 1)
-			statusFS:SetText(format(L[restricted and "LogRestricted" or "LogLiveStatus"], #entries, counts.all, C.sessionSecretSkipped))
+			statusFS:SetText(restricted
+				and format(L["LogRestricted"], C.sessionSecretSkipped)
+				or L["LogLiveStatus"])
 		end
 
 		list:SetEmptyText((ui.logSearch ~= "" or ui.logFilter ~= "all") and L["NoSearchMatches"] or L["NoBlockedMessages"])

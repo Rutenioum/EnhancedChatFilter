@@ -2335,6 +2335,132 @@ test('restricted auxiliaries skip language but keep keyword matching',function()
  assert(c.filterErrorCount==0)
 end)
 
+local logStatusText={
+ zhCN={'实时自动刷新（最多 500 条）','实时刷新 · 受限跳过 %d 条'},
+ zhTW={'即時自動重新整理（最多 500 條）','即時更新 · 受限跳過 %d 條'},
+ enUS={'Live refresh (max 500)','Live · Restricted skips %d'},
+}
+
+local function logStatusFixture(locale)
+ local c,chat,env,timers,_,_,base=setup(false,nil,false,false,true,locale)
+ c:AddBlackWord('spam')
+ assert(c:ShowUI('log'))
+ local search=widget(env,nil,260)
+ local bar=search.parent
+ local status,hint
+ for _,label in ipairs(env.labels) do
+  if label.parent==bar and label:GetWidth()==292 then status=label end
+ end
+ for _,w in ipairs(env.widgets) do
+  if w.parent==bar and w:GetWidth()==292 then hint=w end
+ end
+ assert(status and hint and status._point[1]=='RIGHT' and status.wrap==false)
+ local function check(expected)
+  assert(status:GetText()==expected,locale..' got '..status:GetText()..' expected '..expected)
+ end
+ local function fill()
+  for i=1,94 do assert(chat('CHAT_MSG_SAY',i<=12 and 'spam needle' or 'spam',490+i)) end
+  timers[#timers]()
+ end
+ local function seed()
+  for i=1,490 do assert(chat('CHAT_MSG_SAY','{rt1}{rt2}',i)) end
+  fill()
+ end
+ local function filter(text)
+  search:SetText(text)
+  search:GetScript('OnTextChanged')(search,true)
+ end
+ return {c=c,chat=chat,env=env,timers=timers,L=base.locales[locale],page=bar.parent,
+  hint=hint,check=check,seed=seed,filter=filter,fill=fill}
+end
+
+test('A1 A2 live log status stays fixed across capacity, category and search changes',function()
+ for locale,text in pairs(logStatusText) do
+  local t=logStatusFixture(locale)
+  t.check(text[1])
+  assert(t.chat('CHAT_MSG_SAY','{rt1}{rt2}',1))
+  t.timers[#t.timers]()
+  assert(#t.c.blockedHistory==1)
+  t.check(text[1])
+  for i=2,490 do assert(t.chat('CHAT_MSG_SAY','{rt1}{rt2}',i)) end
+  t.fill()
+  t.check(text[1])
+  local function label(value)
+   for _,v in ipairs(t.env.labels) do if v:GetText()==value then return v end end
+   error('missing label '..value)
+  end
+  label(string.format(t.L.SessionBlockedBadge,'584'))
+  label('500')
+  local all=widget(t.env,t.L.FilterAll..'(500)',72)
+  local kw=clickWidget(t.env,t.L.LogCatKeyword..'(94)',98)
+  assert(kw._active)
+  t.check(text[1])
+  for _,case in ipairs({{'needle',12},{'absent',0},{'',94}}) do
+   t.filter(case[1])
+   local entries=t.c:GetFilteredHistory('keyword',case[1])
+   assert(#entries==case[2])
+   assert(label(t.L.NoSearchMatches):IsShown()==(case[2]==0))
+   assert(all.label:GetText()==t.L.FilterAll..'(500)' and kw.label:GetText()==t.L.LogCatKeyword..'(94)')
+   t.check(text[1])
+  end
+ end
+end)
+
+test('A3 A4 restricted count is independent of filtered and retained sizes',function()
+ for locale,text in pairs(logStatusText) do
+  local t=logStatusFixture(locale)
+  t.seed()
+  clickWidget(t.env,t.L.LogCatKeyword..'(94)',98)
+  t.filter('needle')
+  assert(#t.c:GetFilteredHistory('keyword','needle')==12 and #t.c.blockedHistory==500)
+  local function lock(value)
+   t.env.C_ChatInfo={InChatMessagingLockdown=function() return value end}
+   t.page:GetScript('OnUpdate')(t.page,1)
+  end
+  lock(true)
+  t.check(string.format(text[2],0))
+  assert(t.hint:IsShown())
+  lock(false)
+  t.check(text[1])
+  assert(not t.hint:IsShown())
+  for i=1,3 do assert(not t.chat('CHAT_MSG_SAY',{secret=true},584+i)) end
+  t.timers[#t.timers]()
+  t.check(string.format(text[2],3))
+  lock(true)
+  lock(false)
+  t.check(string.format(text[2],3))
+  local tip={}
+  function tip:SetOwner(owner) self.owner=owner end
+  function tip:SetText(value) self.text=value end
+  function tip:Show() self.visible=true end
+  function tip:Hide() self.visible=false end
+  t.env.GameTooltip=tip
+  t.hint:GetScript('OnEnter')(t.hint)
+  assert(t.hint:IsShown() and tip.visible and tip.owner==t.hint and tip.text==t.L.SecretHelp)
+  t.hint:GetScript('OnLeave')(t.hint)
+  assert(not tip.visible)
+ end
+end)
+
+test('A5 disabling a word takes precedence and clearing logs preserves session totals',function()
+ for locale,text in pairs(logStatusText) do
+  local t=logStatusFixture(locale)
+  assert(t.chat('CHAT_MSG_SAY','spam',1))
+  t.timers[#t.timers]()
+  clickWidget(t.env,t.L.DisableWord,82)
+  assert(t.c.db.blackWordList.SPAM.disabled)
+  t.check(string.format(t.L.WordDisabled,'SPAM'))
+  assert(t.chat('CHAT_MSG_SAY','{rt1}{rt2}',2))
+  t.timers[#t.timers]()
+  t.check(text[1])
+  clickWidget(t.env,t.L.ClearHistory,76)
+  clickWidget(t.env,t.L.Confirm,92)
+  t.check(text[1])
+  assert(#t.c.blockedHistory==0 and t.c.sessionBlockedCount==2)
+  assert(widget(t.env,t.L.FilterAll..'(0)',72))
+ end
+end)
+
 test('lockdown status handles unavailable, restricted and failing APIs',function()
  local c,chat,env=setup()
  local s={secret=true}
