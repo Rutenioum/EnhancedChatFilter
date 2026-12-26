@@ -2369,7 +2369,7 @@ local function BuildLogPage(parent)
 	statusFS:SetPoint("RIGHT", 0, 0)
 	statusFS:SetWidth(292)
 	SingleLine(statusFS)
-	statusFS:SetJustifyH("RIGHT")
+	statusFS:SetJustifyH("LEFT")
 
 	local customNotice
 	local hint = _G.CreateFrame("Frame", nil, bar2)
