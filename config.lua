@@ -56,6 +56,7 @@ local defaults = {
 	addonRAF = false, -- RaidAlert Filter
 	addonQRF = false, -- Quest/Group Report Filter
 	blackWordList = {},
+	syncedPresetKeys = {},
 	totalBlackWordsFiltered = 0, -- total blackWord filtered if keywords cleanup enabled, false if disabled
 	lesserBlackWordThreshold = 3, -- in lesserBlackWord
 	blackWordFilterGroup = false, -- blackWord enabled in group and raid
@@ -501,9 +502,12 @@ B:AddInitScript(function()
 			if type(v) == "table" then repair(target[k], v) end
 		end
 	end
-	repair(db, {channelMatrix = defaults.channelMatrix, exemptions = defaults.exemptions,
+	repair(db, {syncedPresetKeys = {}, blackWordList = {}, channelMatrix = defaults.channelMatrix, exemptions = defaults.exemptions,
 		systemWordList = {}, manualBlockedPlayers = {}, lootItemFilterList = {}, ui = {},
 		autoLearnWhitelist = {}, autoLearnDB = defaults.autoLearnDB})
+	for key, value in pairs(db.syncedPresetKeys) do
+		if type(key) ~= "string" or Trim(key) == "" or value ~= true then db.syncedPresetKeys[key] = nil end
+	end
 	db.itemLinkThreshold = LinkThreshold(db.itemLinkThreshold)
 	db.tradeLinkThreshold = TradeLinkThreshold(db.tradeLinkThreshold)
 	db.ui.scale = WindowScale(db.ui.scale)
@@ -557,6 +561,7 @@ B:AddInitScript(function()
 			RefreshKeywordCleanupFlag()
 		end
 	end
+	C:SyncDefaultKeywordPresets()
 end)
 
 --------------- Config & Stats API ---------------
@@ -773,8 +778,9 @@ function C:GetKeywordPresets()
 	local tw = B.locale == "zhTW"
 	return {
 		{id="enchant", title=L["PresetEnchant"], defaultChecked=true,
-			normal=tw and {"平價附魔","活人附魔","單15&雙25","胸4屬&鞋8速","來料代工&圖紙全"}
-				or {"平价附魔","活人附魔","单15&双25","胸4属&鞋8速","来料代工&图纸全"},
+			regex={"附[%.%s]+[魔磨]"},
+			normal=tw and {"平價附魔","活人附魔","圖全","單15&雙25","胸4屬&鞋8速","來料代工&圖紙全"}
+				or {"平价附魔","活人附魔","图全","单15&双25","胸4属&鞋8速","来料代工&图纸全"},
 			lesser=tw and {"附魔","100治療","150法力","150生命","65法傷","65法強","十字軍","啟示","恢復","洞察","灼熱","全圖紙","附魔武器","治療強度","代工"}
 				or {"附魔","100治疗","150法力","150生命","65法伤","65法强","十字军","启示","恢复","洞察","灼热","全图纸","附魔武器","治疗强度","代工"},
 		},
@@ -787,8 +793,8 @@ function C:GetKeywordPresets()
 		{id="ads", title=L["PresetAds"], defaultChecked=true,
 			regex=tw and {"代.+練"}
 				or {"代.+练"},
-			normal=tw and {"全需","打工到位","打工已滿","打工滿","點菜","睡袋任務","紅果隊","野外睡袋","包畢業","帶刷","躺屍","出租自己","FS大水","賣水&1G","賣水&1金","採蓮","包JJ"}
-				or {"全需","打工到位","打工已满","打工满","点菜","睡袋任务","红果队","野外睡袋","包毕业","带刷","躺尸","出租自己","FS大水","卖水&1G","卖水&1金","采莲","包JJ"},
+			normal=tw and {"全需","打工到位","打工已滿","打工滿","點菜","睡袋任務","紅果隊","野外睡袋","包畢業","帶刷","躺屍","出租自己","FS大水","賣水&1G","賣水&1金","大水&1G","採蓮","包JJ","吃螃蟹","懂的都懂"}
+				or {"全需","打工到位","打工已满","打工满","点菜","睡袋任务","红果队","野外睡袋","包毕业","带刷","躺尸","出租自己","FS大水","卖水&1G","卖水&1金","大水&1G","采莲","包JJ","吃螃蟹","懂的都懂"},
 			lesser=tw and {"VX","大哥","效率","歡迎諮詢","佬哥","真人","裝等提升","消費","現貨","老闆","工作室","包教"}
 				or {"VX","大哥","效率","欢迎咨询","佬哥","真人","装等提升","消费","现货","老板","工作室","包教"},
 		},
@@ -797,6 +803,34 @@ function C:GetKeywordPresets()
 				or {"入会私聊","咨询入会","欢迎小号","气氛和谐","和谐友爱","招新","收新","招各种","十年老牌","小姐姐相伴"},
 		},
 	}
+end
+
+function C:SyncDefaultKeywordPresets(silent)
+	if not self.db or not self:IsChineseLocale() then return 0 end
+	local synced = self.db.syncedPresetKeys
+	local added = 0
+	for _, pack in ipairs(self:GetKeywordPresets()) do
+		if pack.defaultChecked ~= false then
+			for _, kind in ipairs({"regex", "normal", "lesser"}) do
+				local isRegex = kind == "regex"
+				for _, word in ipairs(pack[kind] or {}) do
+					local key = ParseKeyword(word, isRegex)
+					if key and not synced[key] then
+						if not self.db.blackWordList[key] then
+							if self:AddBlackWord(word, isRegex, kind == "lesser") then
+								added = added + 1
+							end
+						end
+						synced[key] = true
+					end
+				end
+			end
+		end
+	end
+	if added > 0 and not silent then
+		print("|cffff9933ECF|r", format(L["PresetAutoSynced"], added))
+	end
+	return added
 end
 
 function C:ImportKeywordPresets(packIds)
@@ -808,7 +842,8 @@ function C:ImportKeywordPresets(packIds)
 		if (not packIds and pack.defaultChecked ~= false) or selected[pack.id] then
 			for _, kind in ipairs({"regex", "normal", "lesser"}) do
 				for _, word in ipairs(pack[kind] or {}) do
-					local key = kind == "regex" and word or word:upper()
+					local key = ParseKeyword(word, kind == "regex")
+					if key and pack.defaultChecked ~= false then self.db.syncedPresetKeys[key] = true end
 					if self.db.blackWordList[key] then
 						skipped = skipped + 1
 					elseif self:AddBlackWord(word, kind == "regex", kind == "lesser") then

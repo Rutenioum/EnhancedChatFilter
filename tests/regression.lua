@@ -84,7 +84,7 @@ local function makeMockWidget(events, labels)
  return newObject
 end
 
-local function setup(modern, saved, noLibs, failRegistration, withUI, locale, readBubble, toc, noPlayerInfo)
+local function setup(modern, saved, noLibs, failRegistration, withUI, locale, readBubble, toc, noPlayerInfo, syncPresets)
  local env = setmetatable({}, {__index = _G})
  env.InCombatLockdown=function() return false end
  env._G = env
@@ -160,7 +160,7 @@ local function setup(modern, saved, noLibs, failRegistration, withUI, locale, re
  env.C_AddOns = {
   GetAddOnMetadata = function(_, field)
    if field == 'Title' then return 'EnhancedChatFilter Forever' end
-   if field == 'Version' then return '1.7.1' end
+   if field == 'Version' then return '1.7.2' end
   end,
  }
  env.C_CVar = {GetCVar = function(key)
@@ -191,7 +191,8 @@ local function setup(modern, saved, noLibs, failRegistration, withUI, locale, re
  env.ITEM_QUALITY_COLORS = {}
  for i=0,4 do env.ITEM_QUALITY_COLORS[i]={hex=''}; env['ITEM_QUALITY'..i..'_DESC']='Quality' end
  for _,k in ipairs({'ERR_LEARN_ABILITY_S','ERR_LEARN_SPELL_S','ERR_SPELL_UNLEARNED_S','ERR_LEARN_PASSIVE_S','ERR_PET_SPELL_UNLEARNED_S','ERR_PET_LEARN_ABILITY_S','ERR_PET_LEARN_SPELL_S'}) do env[k]=k..'%s' end
- env.print = function() end
+ env.notes = {}
+ env.print = function(_,msg) table.insert(env.notes,msg) end
  env.issecretvalue = function(v) return type(v)=='table' and v.secret == true end
  env.DeclineGroup = function() env.declined = true end
  env.StaticPopup_Hide = function() end
@@ -233,7 +234,11 @@ local function setup(modern, saved, noLibs, failRegistration, withUI, locale, re
   local chunk = assert(loadstring((src:gsub('^\239\187\191','')), '@'..file)); setfenv(chunk,env); chunk('EnhancedChatFilterForever',ns)
  end
  local function fire(e,...) local f=assert(events[e],e); f.cb(f,e,...) end
+ -- Legacy fixtures supply their own keyword lists.
+ local sync = ns[3].SyncDefaultKeywordPresets
+ if not syncPresets then ns[3].SyncDefaultKeywordPresets = function() return 0 end end
  fire('PLAYER_LOGIN')
+ ns[3].SyncDefaultKeywordPresets = sync
  local function chat(e,msg,id,guid,player)
   return filters[e]({},e,msg,player or 'Other','Common','', '', '',0,0,'',0,id,guid or 'Player-other',0)
  end
@@ -528,8 +533,8 @@ end)
 test('display name and SemVer version formatting', function()
  local c = setup()
  assert(c:GetDisplayName() == '拯救世界频道 (ECF)')
- assert(c:GetVersion() == '1.7.1')
- assert(c:FormatVersion() == 'v1.7.1')
+ assert(c:GetVersion() == '1.7.2')
+ assert(c:FormatVersion() == 'v1.7.2')
 end)
 test('enUS acts as default fallback locale on English clients', function()
  local _,_,_,_,_,_,b=setup(false,nil,false,false,true,'enUS')
@@ -1406,21 +1411,81 @@ test('scale, drag, persistence and reset',function()
  error('missing window')
 end)
 
+local function presetLogin(locale,db,added)
+ local c,_,env,_,_,_,base=setup(false,db,false,false,false,locale,nil,nil,nil,true)
+ assert(#env.notes==(added>0 and 1 or 0),#env.notes)
+ if added>0 then assert(env.notes[1]==string.format(base.locales[locale].PresetAutoSynced,added)) end
+ return c
+end
+
+test('default presets sync once and match new normal and combo words',function()
+ for locale,full in pairs({zhCN='图全',zhTW='圖全'}) do
+  local c=presetLogin(locale,nil,65)
+  assert(c:GetGeneralStats().keywordCount==65 and not c.db.blackWordList['十年老牌'])
+  for _,msg in ipairs({full,'大水1G','吃螃蟹','懂的都懂'}) do assert(c:TestMessage(msg).blocked,msg) end
+  presetLogin(locale,c.db,0)
+  c.db.syncedPresetKeys=nil
+  presetLogin(locale,c.db,0)
+ end
+ local en=presetLogin('enUS',nil,0)
+ assert(not next(en.db.blackWordList) and not next(en.db.syncedPresetKeys))
+end)
+
+test('enchant preset matches dot variants in preview and chat',function()
+ for _,locale in ipairs({'zhCN','zhTW'}) do
+  local c,chat=setup(false,nil,false,false,false,locale,nil,nil,nil,true)
+  assert(c.db.blackWordList['附[%.%s]+[魔磨]'].regex)
+  for i,msg in ipairs({'附.魔','附.磨','附 魔','附 磨','附 的','附 私','附 魂','附 神','附!魔'}) do
+   assert((not not c:TestMessage(msg).blocked)==(i<=2),msg)
+   assert((not not chat('CHAT_MSG_SAY',msg,i,nil,'Seller'..i))==(i<=2),msg)
+  end
+ end
+end)
+
+test('upgrade preserves custom entries and repairs sync markers',function()
+ local db={blackWordList={['图全']={lesser=true,count=7,disabled=true},['吃螃蟹']={regex=true,count=9}}}
+ local c=presetLogin('zhCN',db,63)
+ local a,b=db.blackWordList['图全'],db.blackWordList['吃螃蟹']
+ assert(a.disabled and a.lesser and a.count==7 and b.regex and b.count==9)
+ db.syncedPresetKeys={[1]=true,['']=true,bad=1}
+ presetLogin('zhCN',db,0)
+ assert(not db.syncedPresetKeys[1] and not db.syncedPresetKeys[''] and not db.syncedPresetKeys.bad)
+ db.syncedPresetKeys=false
+ presetLogin('zhCN',db,0)
+ assert(db.syncedPresetKeys['图全'])
+end)
+
+test('deleted defaults stay deleted across incremental sync and manual restore',function()
+ local c=presetLogin('zhCN',nil,65)
+ c:RemoveBlackWord('图全')
+ c=presetLogin('zhCN',c.db,0)
+ assert(not c.db.blackWordList['图全'])
+ c:ClearBlackWords()
+ c=presetLogin('zhCN',c.db,0)
+ assert(not next(c.db.blackWordList))
+ c.db.syncedPresetKeys['大水&1G']=nil
+ c=presetLogin('zhCN',c.db,1)
+ assert(c:GetGeneralStats().keywordCount==1 and c.db.blackWordList['大水&1G'].combo)
+ c.db.syncedPresetKeys['图全']=nil
+ assert(c:ImportKeywordPresets()==64 and c.db.syncedPresetKeys['图全'])
+ assert(c:ImportKeywordPresets({'guild'})==10 and not c.db.syncedPresetKeys['十年老牌'])
+end)
+
 test('Chinese packs validate, preserve disabled words and skip duplicates',function()
  for _,locale in ipairs({'zhCN','zhTW'}) do
   local c=setup(false,nil,false,false,true,locale)
   c.db.blackWordList['附魔']={disabled=true,count=9}
   local added,skipped=c:ImportKeywordPresets({'enchant'})
-  assert(added==19 and skipped==1)
+  assert(added==21 and skipped==1)
   added,skipped=c:ImportKeywordPresets()
-  assert(added==40 and skipped==20)
+  assert(added==43 and skipped==22)
   assert(c.db.blackWordList['附魔'].disabled and c.db.blackWordList['附魔'].count==9 and not c.db.blackWordList['附魔'].lesser)
   assert(c.db.blackWordList[locale=='zhCN' and '代.+练' or '代.+練'].regex)
   added,skipped=c:ImportKeywordPresets()
-  assert(added==0 and skipped==60)
+  assert(added==0 and skipped==65)
   local packs=c:GetKeywordPresets()
   assert(#packs==4 and packs[4].id=='guild' and packs[4].defaultChecked==false)
-  assert(c:ImportKeywordPresets({guild=true})==10 and c:GetGeneralStats().keywordCount==70)
+  assert(c:ImportKeywordPresets({guild=true})==10 and c:GetGeneralStats().keywordCount==75)
  end
 end)
 
@@ -1445,7 +1510,7 @@ test('new tabs, menu commands and localized preset controls',function()
   else
    assert(click(locale=='zhCN' and '常用预设' or '常用預設'))
    assert(click(locale=='zhCN' and '合并导入' or '合併匯入'))
-   assert(c:GetGeneralStats().keywordCount==60)
+   assert(c:GetGeneralStats().keywordCount==65)
   end
   c:HandleSlashCommand('faq')
   assert(click('FAQ'))
@@ -2872,7 +2937,7 @@ test('Chinese learning labels and preset types match the selected language',func
   local tw=locale=='zhTW'
   local job=tw and '打工滿' or '打工满'
   local gear=tw and '裝等提升' or '装等提升'
-  assert(c:ImportKeywordPresets()==60)
+  assert(c:ImportKeywordPresets()==65)
   local words=c.db.blackWordList
   assert(not words[job].lesser and not words[job].regex and c:TestMessage(job).blocked)
   for _,key in ipairs({'佬哥','真人',gear}) do
@@ -2891,15 +2956,15 @@ test('Chinese preset counts, combo badges and water price boundaries',function()
  for locale,word in pairs({zhCN='卖水',zhTW='賣水'}) do
   local c,chat=setup(false,nil,false,false,true,locale)
   assert(not c:TestMessage(word..'1G').blocked)
-  local sizes={20,10,30,10}
+  local sizes={22,10,33,10}
   local packs=c:GetKeywordPresets()
   assert(#packs==4)
   for i,pack in ipairs(packs) do
    assert(#(pack.normal or {})+#(pack.lesser or {})+#(pack.regex or {})==sizes[i])
   end
-  assert(c:ImportKeywordPresets()==60)
+  assert(c:ImportKeywordPresets()==65)
   local list=c:GetBlackWordEntries('normal','&')
-  assert(#list==5)
+  assert(#list==6)
   for _,v in ipairs(list) do assert(v.combo) end
   for i,price in ipairs({'1G','①金','11G','21金'}) do
    local msg=word..price
@@ -3182,9 +3247,9 @@ test('K07 reactivation and merging presets restore the same help label',function
  end
  clickWidget(t.env,t.L.KeywordPresets,86)
  clickWidget(t.env,t.L.MergePresets,108)
- t.check(string.format(t.L.PresetResult,60,0),'success')
+ t.check(string.format(t.L.PresetResult,65,0),'success')
  t.expire(3)
- assert(t.c:GetGeneralStats().keywordCount==61)
+ assert(t.c:GetGeneralStats().keywordCount==66)
 end)
 
 test('K08 delete another word, edit target, external removal and clear',function()

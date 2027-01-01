@@ -897,24 +897,24 @@ local function BuildGeneralPage(parent)
 	end
 
 	AddSectionCard(L["SectionChatClean"], {
-		{key = "enableDND", title = L["DND"], subtitle = L["SubDND"], tooltip = L["DNDfilterTooltip"]},
+		{key = "enableDND", title = L["DND"], subtitle = L["SubDND"]},
 		{key = "enableLowLevelFilter", title = L["LowLevelFilter"], subtitle = L["LowLevelHint"], tooltip = L["LowLevelTooltip"]},
-		{key = "enableSymbolFilter", title = L["Symbols"], subtitle = L["SymbolHint"], tooltip = L["SymbolHint"]},
+		{key = "enableSymbolFilter", title = L["Symbols"], subtitle = L["SymbolHint"]},
 		{key = "enableEmoteTagFilter", title = L["EmoteTags"], subtitle = L["EmoteTagsHint"], tooltip = L["EmoteTagsTooltip"]},
 		{key = "emoteTagThreshold", depends = "enableEmoteTagFilter", title = L["LinkThreshold"], height = 30, step = 1, low = 2, high = 6, fmt = L["EmoteCountFmt"], factor = 1},
 		{key = "enableItemLinkFilter", title = L["ItemLinks"], subtitle = L["ItemLinksHint"], tooltip = L["ItemLinksTooltip"]},
 		{key = "itemLinkThreshold", depends = "enableItemLinkFilter", title = L["LinkThreshold"], height = 30, step = 1, low = 2, high = 6, fmt = L["LinksFmt"], factor = 1},
 		{key = "enableTradeLinkFilter", title = L["TradeLinks"], subtitle = L["TradeLinksHint"], tooltip = L["TradeLinksTooltip"]},
 		{key = "tradeLinkThreshold", depends = "enableTradeLinkFilter", title = L["LinkThreshold"], height = 30, step = 1, low = 1, high = 6, fmt = L["LinksFmt"], factor = 1},
-		{key = "enableCFA", title = L["Achievement"], subtitle = L["SubAchievement"], tooltip = L["AchievementFilterTooltip"]},
-		{key = "enableAggressive", title = L["Aggressive"], subtitle = L["SubAggressive"], tooltip = L["AggressiveTooltip"], dangerTag = L["HighFalsePositiveTag"]},
-		{key = "enableMSF", title = L["MonsterSay"], subtitle = L["SubMonsterSay"], tooltip = L["MonsterSayFilterTooltip"]},
-		{key = "enableLanguage", title = L["BlockOtherLanguages"], subtitle = L["SubOtherLanguages"], tooltip = L["BlockOtherLanguagesTooltip"]},
+		{key = "enableCFA", title = L["Achievement"], subtitle = L["SubAchievement"]},
+		{key = "enableAggressive", title = L["Aggressive"], subtitle = L["SubAggressive"], dangerTag = L["HighFalsePositiveTag"]},
+		{key = "enableMSF", title = L["MonsterSay"], subtitle = L["SubMonsterSay"]},
+		{key = "enableLanguage", title = L["BlockOtherLanguages"], subtitle = L["SubOtherLanguages"]},
 	})
 
 	AddSectionCard(L["RepeatOptions"], {
 		{key = "enableRepeat", title = L["RepeatFilter"], subtitle = L["SubRepeatFilter"], tooltip = L["RepeatFilterTooltips"]},
-		{key = "enableCrossRepeat", title = L["Cross"], subtitle = L["CrossHint"], tooltip = L["CrossHint"]},
+		{key = "enableCrossRepeat", title = L["Cross"], subtitle = L["CrossHint"]},
 		{key = "enableMergeRepeat", title = L["MergeRepeat"], subtitle = L["SubMergeRepeat"], tooltip = L["MergeRepeatTooltip"]},
 		{key = "enableBurstFilter", title = L["BurstFilter"], subtitle = L["SubBurstFilter"], tooltip = L["BurstFilterTooltip"]},
 	})
@@ -1036,9 +1036,9 @@ local function BuildGeneralPage(parent)
 
 	AddSectionCard(L["SectionSocialAddons"], {
 		{key = "enableInvite", title = L["BlockStrangersInvite"], subtitle = L["SubStrangersInvite"], tooltip = L["BlockStrangersInviteTooltip"]},
-		{key = "enableCommunity", title = L["BlockCommunityInvite"], subtitle = L["SubCommunityInvite"], tooltip = L["BlockCommunityInviteTooltip"]},
-		{key = "addonRAF", title = L["RaidAlert"], subtitle = L["SubRaidAlert"], tooltip = L["RaidAlertFilterTooltip"]},
-		{key = "addonQRF", title = L["QuestReport"], subtitle = L["SubQuestReport"], tooltip = L["QuestReportFilterTooltip"]},
+		{key = "enableCommunity", title = L["BlockCommunityInvite"], subtitle = L["SubCommunityInvite"]},
+		{key = "addonRAF", title = L["RaidAlert"], subtitle = L["SubRaidAlert"]},
+		{key = "addonQRF", title = L["QuestReport"], subtitle = L["SubQuestReport"]},
 	})
 
 	AddSectionCard(L["SectionInterface"], {
